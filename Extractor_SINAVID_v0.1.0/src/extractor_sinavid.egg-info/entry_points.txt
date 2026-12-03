@@ -1,2 +1,0 @@
-[console_scripts]
-extractor-sinavid = extractor_sinavid.presentation.desktop:main

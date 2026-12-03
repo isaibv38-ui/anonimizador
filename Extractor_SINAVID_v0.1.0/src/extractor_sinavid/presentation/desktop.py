@@ -2,6 +2,7 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
+from .. import __version__
 from ..bootstrap import build_extractor
 from ..infrastructure.export import export_json
 
@@ -11,7 +12,7 @@ class Desktop:
         self.root = root
         self.result = None
         self.pool = ThreadPoolExecutor(max_workers=1)
-        root.title("Extractor SINAVID | 0.1.0")
+        root.title(f"Extractor SINAVID | {__version__}")
         root.geometry("980x660")
         root.minsize(700, 450)
         toolbar = ttk.Frame(root, padding=12)

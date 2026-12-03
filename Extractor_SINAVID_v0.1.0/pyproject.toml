@@ -4,12 +4,17 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "extractor-sinavid"
-version = "0.1.0"
+version = "0.1.1"
 requires-python = ">=3.10"
-dependencies = ["PyMuPDF>=1.24", "pytesseract>=0.3.10", "Pillow>=10"]
+dependencies = ["PyMuPDF>=1.24", "pytesseract>=0.3.10", "Pillow>=10", "cryptography>=42"]
+
+[project.optional-dependencies]
+nlp = ["spacy>=3.7,<4"]
 
 [project.scripts]
 extractor-sinavid = "extractor_sinavid.presentation.desktop:main"
+extraer-sinavid = "extractor_sinavid.extraction_cli:main"
+anonimizar-json = "extractor_sinavid.privacy_cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

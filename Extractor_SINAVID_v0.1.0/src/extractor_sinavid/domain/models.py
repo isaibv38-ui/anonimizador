@@ -7,6 +7,9 @@ from decimal import Decimal
 class Word:
     text: str
     bbox: tuple[float, float, float, float]
+    block: int = 0
+    line: int = 0
+    index: int = 0
 
 
 @dataclass(frozen=True)
@@ -15,6 +18,9 @@ class Page:
     text: str
     words: tuple[Word, ...] = ()
     used_ocr: bool = False
+    width: float = 0.0
+    height: float = 0.0
+    rotation: int = 0
 
 
 @dataclass(frozen=True)
@@ -32,3 +38,4 @@ class Result:
     pages: list[Page] = field(default_factory=list)
     periods: list[Period] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    source_filename: str = ""

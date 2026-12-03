@@ -11,4 +11,4 @@ class ExtractHistory:
     def run(self, path: Path) -> Result:
         pages, read_warnings = self.reader.read(path)
         periods, parse_warnings = self.parser.parse(pages)
-        return Result(pages, periods, read_warnings + parse_warnings)
+        return Result(pages, periods, read_warnings + parse_warnings, source_filename=path.name)
