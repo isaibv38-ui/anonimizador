@@ -1,7 +1,0 @@
-Metadata-Version: 2.4
-Name: extractor-sinavid
-Version: 0.1.0
-Requires-Python: >=3.10
-Requires-Dist: PyMuPDF>=1.24
-Requires-Dist: pytesseract>=0.3.10
-Requires-Dist: Pillow>=10
