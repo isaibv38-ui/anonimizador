@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "extractor-sinavid"
+version = "0.1.0"
+requires-python = ">=3.10"
+dependencies = ["PyMuPDF>=1.24", "pytesseract>=0.3.10", "Pillow>=10"]
+
+[project.scripts]
+extractor-sinavid = "extractor_sinavid.presentation.desktop:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
