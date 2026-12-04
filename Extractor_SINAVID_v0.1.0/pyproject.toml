@@ -4,9 +4,9 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "extractor-sinavid"
-version = "0.1.1"
+version = "0.2.0"
 requires-python = ">=3.10"
-dependencies = ["PyMuPDF>=1.24", "pytesseract>=0.3.10", "Pillow>=10", "cryptography>=42"]
+dependencies = ["PyMuPDF>=1.24", "pytesseract>=0.3.10", "Pillow>=10", "cryptography>=42", "pandas>=2.2,<4"]
 
 [project.optional-dependencies]
 nlp = ["spacy>=3.7,<4"]

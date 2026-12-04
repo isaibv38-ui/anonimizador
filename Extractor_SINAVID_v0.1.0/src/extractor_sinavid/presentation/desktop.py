@@ -5,37 +5,50 @@ from concurrent.futures import ThreadPoolExecutor
 from .. import __version__
 from ..bootstrap import build_extractor
 from ..infrastructure.export import export_json
+from ..sinavid.table import display_rows, export_table_csv, periods_to_frame
 
 
 class Desktop:
     def __init__(self, root: tk.Tk):
         self.root = root
         self.result = None
+        self.frame = None
         self.pool = ThreadPoolExecutor(max_workers=1)
         root.title(f"Extractor SINAVID | {__version__}")
         root.geometry("980x660")
         root.minsize(700, 450)
         toolbar = ttk.Frame(root, padding=12)
         toolbar.pack(fill="x")
-        self.open_btn = ttk.Button(toolbar, text="Abrir PDF", command=self.open)
+        self.open_btn = ttk.Button(toolbar, text="Abrir PDF o JSON", command=self.open)
         self.open_btn.pack(side="left")
         self.save_btn = ttk.Button(toolbar, text="Exportar JSON", command=self.save, state="disabled")
         self.save_btn.pack(side="left", padx=8)
-        self.status = tk.StringVar(value="Seleccione un documento SINAVID.")
+        self.csv_btn = ttk.Button(toolbar, text="Exportar tabla CSV", command=self.save_table, state="disabled")
+        self.csv_btn.pack(side="left")
+        self.status = tk.StringVar(value="Seleccione un PDF SINAVID o su JSON de extracción.")
         ttk.Label(root, textvariable=self.status, padding=10).pack(fill="x")
         tabs = ttk.Notebook(root)
         tabs.pack(fill="both", expand=True, padx=12, pady=8)
         table_frame = ttk.Frame(tabs)
-        tabs.add(table_frame, text="Periodos preliminares")
-        columns = ("institution", "start", "end", "page")
+        tabs.add(table_frame, text="Historial de cotización")
+        columns = ("institucion", "fecha_inicio", "fecha_termino", "sueldo_basico")
         self.table = ttk.Treeview(table_frame, columns=columns, show="headings")
-        for key, label, width in zip(columns, ("Dependencia", "Inicio", "Fin", "Pagina"), (400, 110, 110, 60)):
+        for key, label, width in zip(
+            columns,
+            ("Institución", "Fecha de inicio", "Fecha de término", "Sueldo básico"),
+            (450, 140, 140, 150),
+        ):
             self.table.heading(key, text=label)
-            self.table.column(key, width=width)
-        scroll = ttk.Scrollbar(table_frame, orient="vertical", command=self.table.yview)
-        self.table.configure(yscrollcommand=scroll.set)
-        scroll.pack(side="right", fill="y")
-        self.table.pack(fill="both", expand=True)
+            self.table.column(key, width=width, minwidth=100,
+                              anchor="e" if key == "sueldo_basico" else "w")
+        vertical = ttk.Scrollbar(table_frame, orient="vertical", command=self.table.yview)
+        horizontal = ttk.Scrollbar(table_frame, orient="horizontal", command=self.table.xview)
+        self.table.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
+        self.table.grid(row=0, column=0, sticky="nsew")
+        vertical.grid(row=0, column=1, sticky="ns")
+        horizontal.grid(row=1, column=0, sticky="ew")
+        table_frame.rowconfigure(0, weight=1)
+        table_frame.columnconfigure(0, weight=1)
         self.raw = self.text_tab(tabs, "Texto original")
         self.warnings = self.text_tab(tabs, "Advertencias")
         root.protocol("WM_DELETE_WINDOW", self.close)
@@ -58,15 +71,19 @@ class Desktop:
         widget.configure(state="disabled")
 
     def open(self):
-        path = filedialog.askopenfilename(filetypes=[("PDF", "*.pdf")])
+        path = filedialog.askopenfilename(
+            filetypes=[("PDF o JSON SINAVID", "*.pdf *.json"), ("PDF", "*.pdf"), ("JSON", "*.json")]
+        )
         if not path:
             return
         self.result = None
+        self.frame = None
         self.table.delete(*self.table.get_children())
         self.replace(self.raw, "")
         self.replace(self.warnings, "")
         self.open_btn.configure(state="disabled")
         self.save_btn.configure(state="disabled")
+        self.csv_btn.configure(state="disabled")
         self.status.set("Procesando documento...")
         future = self.pool.submit(lambda: build_extractor().run(Path(path)))
         self.root.after(100, lambda: self.poll(future))
@@ -77,25 +94,49 @@ class Desktop:
             return
         self.open_btn.configure(state="normal")
         try:
-            self.result = future.result()
+            result = future.result()
+            frame = periods_to_frame(result.periods, result.warnings)
+            rows = display_rows(frame)
         except Exception as exc:
+            self.result = None
+            self.frame = None
+            self.save_btn.configure(state="disabled")
+            self.csv_btn.configure(state="disabled")
             self.status.set("No se pudo procesar el documento.")
             messagebox.showerror("Error", str(exc))
             return
-        for p in self.result.periods:
-            self.table.insert("", "end", values=(p.institution, p.start_date, p.end_date or "", p.source_page))
+        self.result = result
+        self.frame = frame
+        for values in rows:
+            self.table.insert("", "end", values=values)
         self.replace(self.raw, "\n\n".join(f"--- Pagina {p.number} | OCR: {p.used_ocr} ---\n{p.text}" for p in self.result.pages))
         self.replace(self.warnings, "\n".join(self.result.warnings))
-        self.status.set(f"{len(self.result.pages)} paginas | {len(self.result.periods)} periodos preliminares | {len(self.result.warnings)} advertencias")
+        self.status.set(f"{len(self.result.pages)} páginas | {len(frame)} filas de cotización | {len(self.result.warnings)} advertencias")
         self.save_btn.configure(state="normal")
+        self.csv_btn.configure(state="normal" if not frame.empty else "disabled")
 
     def save(self):
         path = filedialog.asksaveasfilename(defaultextension=".json", filetypes=[("JSON", "*.json")])
         if path and self.result is not None:
             try:
                 export_json(self.result, Path(path))
-            except OSError as exc:
-                messagebox.showerror("Error de exportacion", str(exc))
+            except (OSError, ValueError) as exc:
+                messagebox.showerror("Error de exportación", str(exc))
+
+    def save_table(self):
+        if self.frame is None or self.frame.empty:
+            return
+        path = filedialog.asksaveasfilename(
+            defaultextension=".csv", initialfile="historial_sinavid.csv",
+            filetypes=[("Tabla CSV", "*.csv")],
+        )
+        if path:
+            try:
+                export_table_csv(self.frame, Path(path))
+            except (OSError, ValueError) as exc:
+                messagebox.showerror("Error de exportación", str(exc))
+                return
+            self.status.set(f"Tabla CSV exportada: {Path(path).name}")
 
     def close(self):
         self.pool.shutdown(wait=False, cancel_futures=True)

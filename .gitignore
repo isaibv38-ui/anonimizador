@@ -10,6 +10,8 @@ dist/
 .coverage
 salidas/
 *_estructura.json
+*_historial.json
+*_historial.csv
 *_anonimizado.json
 *_restaurado.json
 *.recuperacion.enc
