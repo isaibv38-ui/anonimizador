@@ -12,7 +12,7 @@ def normalized(text: str) -> str:
     return "".join(c for c in unicodedata.normalize("NFD", text.casefold()) if not unicodedata.combining(c))
 
 
-DATE = re.compile(r"\b\d{2}/\d{2}/\d{4}\b")
+DATE = re.compile(r"\b(?:\d{1,2}/\d{1,2}/\d{4}|\d{1,2}-\d{1,2}-\d{4})\b")
 INSTITUTION = re.compile(r"^(?:dependencia|institucion)\s*:\s*(.+)$", re.I)
 
 OPEN_END = {"alafecha", "vigente", "actual", "actualidad", "enactivo"}
@@ -23,50 +23,71 @@ SECTION_END = ("regimen pensionario", "datos de familiares", "datos personales",
 
 @dataclass(frozen=True)
 class Columns:
-    start_left: float
-    end_left: float
-    salary_left: float
+    # Ranges remain in semantic order (start, end, salary), regardless of
+    # their left-to-right order in this document's headings.
+    ranges: tuple[tuple[float, float], ...]
 
     def cells(self, row: VisualRow) -> tuple[str, str, str]:
         values = [[], [], []]
         for word in row.words:
-            if word.cx < self.start_left:
-                continue
-            index = 0 if word.cx < self.end_left else 1 if word.cx < self.salary_left else 2
-            values[index].append(word.text)
+            for index, (left, right) in enumerate(self.ranges):
+                if left <= word.cx < right:
+                    values[index].append(word.text)
+                    break
         return tuple(" ".join(parts) for parts in values)
 
 
-def _anchor(words: list[PositionedWord], label: str):
-    pattern = re.compile(r"\b" + re.escape(label) + r"\b")
-    return next((word for word in words if pattern.search(normalized(word.text))), None)
+def _anchor(words: list[PositionedWord], *labels: str):
+    pattern = re.compile(r"\b(?:" + "|".join(re.escape(label) for label in labels) + r")\b")
+    matches = [word for word in words if pattern.search(normalized(word.text))]
+    # Ambiguous headings must not silently assign dates to the wrong column.
+    return matches[0] if len(matches) == 1 else None
 
 
 def _header(rows: list[VisualRow], index: int):
     """Recognize complete or vertically wrapped headings, without fixed x positions."""
     first = rows[index]
-    if not re.search(r"\b(fecha|inicio|termino|sueldo|tipo)\b", normalized(first.text)):
+    key = normalized(first.text)
+    if INSTITUTION.match(key) or not re.search(r"\b(fecha|inicio|ingreso|alta|termino|fin|baja|sueldo|salario|tipo)\b", key):
         return None
+    if _name_candidate(first) and not re.search(r"\b(fecha|sueldo|salario|tipo)\b", key):
+        return None
+    incomplete = None
     for count in (1, 2, 3):
         window = rows[index:index + count]
         if len(window) != count or window[-1].y0 - first.y0 > first.height * 2.8:
             break
         words = [word for row in window for word in row.words]
         text = " ".join(normalized(word.text) for word in words)
-        if DATE.search(text) or "$" in text:
+        if DATE.search(text):
             break
-        start, end = _anchor(words, "inicio"), _anchor(words, "termino")
-        salary, basic = _anchor(words, "sueldo"), _anchor(words, "basico")
+        if (re.search(r"\b(sueldo|salario)\b", text) and re.search(r"\b(basico|base)\b", text)
+                and re.search(r"\b(fecha|inicio|ingreso|alta|termino|fin|baja)\b", text)):
+            incomplete = count
+        start = _anchor(words, "inicio", "ingreso", "alta")
+        end = _anchor(words, "termino", "fin", "baja")
+        salary, basic = _anchor(words, "sueldo", "salario"), _anchor(words, "basico", "base")
         if not all(item is not None for item in (start, end, salary, basic)):
             continue
-        if not start.cx < end.cx < salary.cx:
-            continue
-        if min(end.cx - start.cx, salary.cx - end.cx) < first.height * 1.5:
+        anchors = sorted((word.cx, field) for field, word in enumerate((start, end, salary)))
+        if min(anchors[i + 1][0] - anchors[i][0] for i in range(2)) < first.height * 1.5:
             continue
         kind = _anchor(words, "tipo")
-        left = (kind.cx + start.cx) / 2 if kind and kind.cx < start.cx else start.cx - (end.cx - start.cx) / 2
-        return Columns(left, (start.cx + end.cx) / 2, (end.cx + salary.cx) / 2), count
-    return None
+        if kind:
+            anchors.append((kind.cx, None))
+            anchors.sort(key=lambda item: item[0])
+        ranges = [None, None, None]
+        for position, (center, field) in enumerate(anchors):
+            if field is None:
+                continue
+            left = ((anchors[position - 1][0] + center) / 2 if position
+                    else center - (anchors[1][0] - center) / 2)
+            right = (center + anchors[position + 1][0]) / 2 if position + 1 < len(anchors) else float("inf")
+            ranges[field] = (left, right)
+        return Columns(tuple(ranges)), count
+    # A recognizable but ambiguous table must not be interpreted as the older
+    # unstructured format, which would silently discard its salary column.
+    return (None, incomplete) if incomplete is not None else None
 
 
 def _history_heading(rows: list[VisualRow], index: int):
@@ -104,9 +125,9 @@ def _clean_institution(text: str) -> str:
 
 def _name_candidate(row: VisualRow) -> bool:
     text = normalized(row.text)
-    if DATE.search(text) or "$" in text or len(text.split()) > 24:
+    if DATE.search(text) or "$" in text:
         return False
-    if re.search(r"\b(fecha|sueldo|cotizacion|certificado|inicio|termino|basico|periodo)\b", text):
+    if re.search(r"\b(fecha|sueldo|salario|cotizacion|certificado|inicio|termino|basico|periodo)\b", text):
         return False
     if text.startswith(("tipo de periodo", "pagina ", "sello digital", "expediente electronico",
                         "sistema nacional de afiliacion", "direccion de incorporacion",
@@ -116,19 +137,27 @@ def _name_candidate(row: VisualRow) -> bool:
     return len(words) >= 2 or (len(words) == 1 and len(words[0]) >= 3 and words[0].isupper())
 
 
-def _institution(candidates: list[VisualRow], header: VisualRow, columns: Columns) -> str:
+def _institution(candidates: list[VisualRow], header: VisualRow) -> str:
     nearby = [row for row in candidates
               if header.y0 - row.y1 <= header.height * 8
-              and row.x0 < columns.start_left - header.height and _name_candidate(row)]
+              and _name_candidate(row)]
     if not nearby:
         return ""
     explicit = [row for row in nearby if INSTITUTION.match(normalized(row.text))]
     if explicit:
-        return _clean_institution(explicit[-1].text)
-    # The exterior institutional heading is left-aligned; its indented repeat
-    # is a subheading. Lines at that same margin may be a wrapped name.
-    left = min(row.x0 for row in nearby)
-    selected = [row for row in nearby if abs(row.x0 - left) <= header.height * 0.5]
+        selected = [explicit[-1]]
+        for row in nearby[nearby.index(explicit[-1]) + 1:]:
+            if (abs(row.x0 - selected[0].x0) > header.height * 0.5
+                    or row.y0 - selected[-1].y1 > header.height * 1.5):
+                break
+            selected.append(row)
+    else:
+        # Exterior headings may be left-aligned or centered and wrap over lines.
+        left = min(row.x0 for row in nearby)
+        selected = [row for row in nearby if abs(row.x0 - left) <= header.height * 0.5]
+        centers = [(row.x0 + max(word.x1 for word in row.words)) / 2 for row in nearby]
+        if max(centers) - min(centers) <= header.height * 0.5:
+            selected = nearby
     parts = []
     for row in selected:
         cleaned = _clean_institution(row.text)
@@ -139,9 +168,9 @@ def _institution(candidates: list[VisualRow], header: VisualRow, columns: Column
 
 def _date(text: str):
     compact = re.sub(r"\s+", "", text)
-    if not re.fullmatch(r"\d{2}/\d{2}/\d{4}", compact):
+    if not DATE.fullmatch(compact):
         raise ValueError("Fecha ausente o ilegible")
-    return datetime.strptime(compact, "%d/%m/%Y").date()
+    return datetime.strptime(compact.replace("-", "/"), "%d/%m/%Y").date()
 
 
 def _is_open(text: str) -> bool:
@@ -209,8 +238,10 @@ class SinavidParser:
                         index += consumed
                         continue
                     if not active:
-                        institution = ""
-                    active, columns = True, None
+                        institution, columns = "", None
+                    # Repeated section titles on a continuation page need not
+                    # repeat the column headings; retain the established layout.
+                    active = True
                     candidates.clear()
                     index += consumed
                     continue
@@ -226,10 +257,15 @@ class SinavidParser:
                 header = _header(rows, index)
                 if header:
                     columns, consumed = header
-                    identified = _institution(candidates, row, columns)
+                    found_table = True
+                    if columns is None:
+                        warnings.append(f"Página {number}: encabezados del historial ambiguos o incompletos; se omitió la tabla.")
+                        candidates.clear()
+                        index += consumed
+                        continue
+                    identified = _institution(candidates, row)
                     if identified:
                         institution = identified
-                    found_table = True
                     candidates.clear()
                     index += consumed
                     continue
@@ -241,6 +277,10 @@ class SinavidParser:
                                    or re.search(r"\bcertificado\b", key)
                                    or ("$" in salary_text and (start_text or end_text)))
                     if is_data:
+                        if candidates:
+                            explicit = [candidate for candidate in candidates
+                                        if INSTITUTION.match(normalized(candidate.text))]
+                            institution = _institution(candidates, row) if explicit else ""
                         candidates.clear()
                         if not institution:
                             warnings.append(f"Página {number}: fila sin institución reconocida; se omitió.")
@@ -262,10 +302,8 @@ class SinavidParser:
                         index += 1
                         continue
                 if _name_candidate(row):
-                    if columns and row.x0 < columns.start_left - row.height:
-                        # A new institutional heading cannot inherit the previous
-                        # institution until its column headings are recognized.
-                        institution = ""
+                    # Resolve a new name at the next table heading or data row.
+                    # Unlabelled candidates cannot inherit the previous employer.
                     candidates.append(row)
                     candidates = candidates[-8:]
                 index += 1
@@ -311,7 +349,7 @@ class SinavidParser:
                     warnings.append(f"Pagina {page.number}: periodo sin dependencia explicita.")
                     continue
                 try:
-                    start, end = (datetime.strptime(d, "%d/%m/%Y").date() for d in dates)
+                    start, end = (_date(d) for d in dates)
                     if start > end:
                         raise ValueError("Fechas invertidas")
                 except ValueError:
