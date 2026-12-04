@@ -1,0 +1,107 @@
+"""Desktop workflow checks without opening a Tk window."""
+import csv
+import io
+import tempfile
+import unittest
+from concurrent.futures import Future
+from datetime import date
+from decimal import Decimal
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+from extractor_sinavid.domain.models import Page, Period, Result
+from extractor_sinavid.presentation.desktop import Desktop
+
+
+class DesktopTableTest(unittest.TestCase):
+    def setUp(self):
+        self.desktop = Desktop.__new__(Desktop)
+        self.desktop.root = Mock()
+        self.desktop.pool = Mock()
+        self.desktop.result = None
+        self.desktop.frame = None
+        for name in ("table", "open_btn", "save_btn", "csv_btn", "status", "raw", "warnings"):
+            setattr(self.desktop, name, Mock())
+        self.desktop.table.get_children.return_value = ()
+
+    @staticmethod
+    def sample_result():
+        period = Period(
+            "Institución de prueba", date(2020, 1, 1), None, 2,
+            "Fila ficticia", Decimal("1234.56"),
+        )
+        return Result([Page(2, "Texto ficticio")], [period], [])
+
+    def complete(self, result):
+        future = Future()
+        future.set_result(result)
+        self.desktop.poll(future)
+
+    def test_completed_result_displays_four_fields_and_open_term(self):
+        self.complete(self.sample_result())
+        self.assertEqual(
+            self.desktop.table.insert.call_args.kwargs["values"],
+            ("Institución de prueba", "01/01/2020", "A LA FECHA", "$1,234.56"),
+        )
+        self.assertEqual(
+            list(self.desktop.frame.columns),
+            ["institucion", "fecha_inicio", "fecha_termino", "sueldo_basico"],
+        )
+        self.desktop.csv_btn.configure.assert_called_with(state="normal")
+        self.desktop.save_btn.configure.assert_called_with(state="normal")
+
+    def test_empty_result_keeps_warnings_reviewable_and_csv_disabled(self):
+        self.complete(Result([Page(1, "Sin tabla")], [], ["No se reconocieron filas."]))
+        self.desktop.table.insert.assert_not_called()
+        self.desktop.csv_btn.configure.assert_called_with(state="disabled")
+        self.desktop.save_btn.configure.assert_called_with(state="normal")
+        self.desktop.warnings.insert.assert_called_with("1.0", "No se reconocieron filas.")
+
+    def test_failed_extraction_clears_result_and_disables_exports(self):
+        future = Future()
+        future.set_exception(ValueError("JSON inválido"))
+        with patch("extractor_sinavid.presentation.desktop.messagebox.showerror") as error:
+            self.desktop.poll(future)
+        self.assertIsNone(self.desktop.result)
+        self.assertIsNone(self.desktop.frame)
+        self.desktop.csv_btn.configure.assert_called_with(state="disabled")
+        self.desktop.save_btn.configure.assert_called_with(state="disabled")
+        error.assert_called_once_with("Error", "JSON inválido")
+
+    def test_open_json_clears_previous_table_and_uses_background_extraction(self):
+        self.complete(self.sample_result())
+        pending = Future()
+        self.desktop.pool.submit.return_value = pending
+        with patch("extractor_sinavid.presentation.desktop.filedialog.askopenfilename", return_value="estructura.json"):
+            with patch("extractor_sinavid.presentation.desktop.build_extractor") as build:
+                self.desktop.open()
+                # Running the submitted worker simulates the executor, not the Tk thread.
+                worker = self.desktop.pool.submit.call_args.args[0]
+                worker()
+                build.return_value.run.assert_called_once_with(Path("estructura.json"))
+        self.assertIsNone(self.desktop.result)
+        self.assertIsNone(self.desktop.frame)
+        self.desktop.csv_btn.configure.assert_called_with(state="disabled")
+        self.desktop.save_btn.configure.assert_called_with(state="disabled")
+        self.desktop.open_btn.configure.assert_called_with(state="disabled")
+        self.desktop.root.after.assert_called()
+
+    def test_save_csv_exports_the_displayed_dataframe(self):
+        self.complete(self.sample_result())
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder) / "tabla.csv"
+            with patch("extractor_sinavid.presentation.desktop.filedialog.asksaveasfilename", return_value=str(output)):
+                self.desktop.save_table()
+            self.assertTrue(output.is_file())
+            content = output.read_text(encoding="utf-8-sig")
+            dialect = csv.Sniffer().sniff(content, delimiters=",;")
+            rows = list(csv.reader(io.StringIO(content), dialect))
+            self.assertEqual(len(rows), 2)
+            self.assertEqual(len(rows[0]), 4)
+            self.assertIn("Institución de prueba", rows[1])
+            self.assertIn("A LA FECHA", rows[1])
+        self.assertIn("Tabla CSV exportada:", self.desktop.status.set.call_args.args[0])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,8 +1,8 @@
-# Extractor y anonimizador SINAVID 0.1.1
+# Extractor y anonimizador SINAVID 0.2.0
 
-Aplicación local en Python para extraer PDFs SINAVID, exportar su estructura a JSON y enmascarar datos personales. La recuperación del JSON original es opcional y requiere un archivo cifrado y una contraseña.
+Aplicación local en Python para extraer PDFs SINAVID, convertir su JSON de palabras en una tabla de historial de cotización y enmascarar datos personales. La recuperación del JSON original es opcional y requiere un archivo cifrado y una contraseña.
 
-La carpeta conserva el nombre `Extractor_SINAVID_v0.1.0` por compatibilidad. Requiere Python 3.10 o posterior; se recomienda Python 3.12 para estos comandos. No incluye procesamiento RUSP ni Excel.
+La carpeta conserva el nombre `Extractor_SINAVID_v0.1.0` por compatibilidad. Requiere Python 3.10 o posterior; se recomienda Python 3.12 para estos comandos. Exporta la tabla a CSV compatible con Excel; no incluye lectura de archivos Excel ni procesamiento RUSP.
 
 ## Instalación en Windows (PowerShell)
 
@@ -26,7 +26,7 @@ python -m pip install -e .
 python .\anonimizar.py 'C:\ruta\documento.json' --solo-reglas
 ```
 
-La instalación base incluye `cryptography` para la recuperación cifrada. El extra `[nlp]` agrega spaCy; su modelo se instala por separado. Si faltan spaCy o el modelo, el programa muestra el comando de instalación y termina sin producir una salida parcial.
+La instalación base incluye pandas para la tabla y `cryptography` para la recuperación cifrada. La extracción de historial no necesita spaCy. El extra `[nlp]` agrega spaCy para el anonimizador; su modelo se instala por separado. Si faltan spaCy o el modelo al solicitar anonimización con reconocimiento de nombres, el programa muestra el comando de instalación y termina sin producir una salida parcial.
 
 ## Tesseract y páginas escaneadas
 
@@ -47,19 +47,67 @@ El lector de la aplicación y el del CLI son el mismo: PyMuPDF para texto nativo
 python .\app.py
 ```
 
-También queda disponible el comando `extractor-sinavid`. La interfaz permite abrir un PDF, ver los períodos preliminares, el texto y las advertencias, y exportar el JSON estructurado. Usa selector de archivo; todavía no incluye arrastrar y soltar ni botones de anonimización.
+También queda disponible el comando `extractor-sinavid`.
 
-## Extraer un PDF a JSON, sin pytest
+1. Pulsa **Abrir PDF o JSON** y selecciona el PDF SINAVID o su JSON de extracción ya generado.
+2. Consulta **Historial de cotización**: institución, fecha de inicio, fecha de término y sueldo básico.
+3. Usa **Exportar tabla CSV** para guardar esas cuatro columnas o **Exportar JSON** para conservar palabras, coordenadas y períodos interpretados.
+
+La interfaz conserva las pestañas de texto original y advertencias. Un término abierto aparece como **A LA FECHA** y los sueldos se muestran con dos decimales. Usa selector de archivo; todavía no incluye arrastrar y soltar ni botones de anonimización.
+
+## Extraer un PDF a JSON y tabla, sin pytest
 
 ```powershell
 python .\tests\prueba_sinavid.py 'C:\ruta\sinavid.pdf'
-python .\tests\prueba_sinavid.py 'C:\ruta\sinavid.pdf' --output 'C:\ruta\sinavid_estructura.json' --texto
+python .\tests\prueba_sinavid.py 'C:\ruta\sinavid.pdf' --output 'C:\ruta\salidas\sinavid_estructura.json' --tabla 'C:\ruta\salidas\sinavid_historial.csv'
 python .\tests\prueba_sinavid.py 'C:\ruta\escaneado.pdf' --ocr --tessdata 'C:\Program Files\Tesseract-OCR\tessdata'
 ```
 
-Usa una ruta de salida nueva en cada ejecución. El primer comando crea por defecto `sinavid_estructura.json`; el segundo es una alternativa, no debe ejecutarse sobre esa misma salida existente.
+Usa una ruta de salida nueva en cada ejecución. El primer comando crea por defecto `sinavid_estructura.json`; el segundo muestra cómo elegir otra carpeta y generar también el CSV.
 
-El comando instalado equivalente es `extraer-sinavid`. `--texto` imprime el contenido completo del documento solamente cuando lo solicitas.
+El comando instalado equivalente es `extraer-sinavid`. `--texto` imprime el contenido completo del documento y `--mostrar-tabla` imprime la tabla, únicamente cuando lo solicitas.
+
+### Crear la tabla desde un JSON existente
+
+No hace falta volver a abrir el PDF:
+
+```powershell
+python .\tests\prueba_sinavid.py 'C:\ruta\sinavid_estructura.json' --tabla 'C:\ruta\salidas\sinavid_historial.csv' --mostrar-tabla
+```
+
+Este comando produce el CSV y un JSON enriquecido llamado `sinavid_estructura_historial.json`. Puedes cambiar la ruta del JSON con `--output`. La entrada original se conserva. Se aceptan tanto el JSON antiguo con `metadata` y `pages` como el esquema versión 2. La tabla se reconstruye desde las palabras y sus coordenadas, aunque el JSON ya tenga un campo `periods`.
+
+El flujo compartido es **PDF → estructura JSON de palabras → interpretación del historial → DataFrame → tabla de la aplicación/CSV**. Al abrir un PDF, la estructura JSON se genera en memoria; se guarda al exportarla. `--ocr` y `--tessdata` corresponden solamente a entradas PDF.
+
+### Columnas y tipos
+
+| Columna del DataFrame/CSV | Contenido | Tipo en Python |
+| --- | --- | --- |
+| `institucion` | Nombre de la institución correspondiente a cada período. | `str` |
+| `fecha_inicio` | Fecha inicial del período. | `datetime.date` |
+| `fecha_termino` | Fecha final o período abierto. | `datetime.date` / `None` |
+| `sueldo_basico` | Importe leído del documento, sin calcular ni actualizar su valor. | `Decimal` / `None` |
+
+Se usa un **DataFrame de pandas** para filtrar, ordenar y combinar los resultados después. Sus columnas conservan objetos `date` y `Decimal`: no se convierte el dinero a números binarios de punto flotante. `None` en el término representa una etiqueta explícita de período abierto, como **A LA FECHA**; no se sustituye por la fecha actual. Si el sueldo falta o es ilegible, queda vacío y se genera una advertencia.
+
+El CSV usa UTF-8 con BOM, encabezados como los de la tabla anterior, fechas `AAAA-MM-DD` y sueldos sin `$` ni separadores de miles, por ejemplo `12500.50`. El término abierto se escribe `A LA FECHA`. La aplicación muestra las fechas como `DD/MM/AAAA` y los importes con formato monetario. No se sobrescriben archivos existentes.
+
+### Usar el DataFrame desde Python
+
+```python
+from pathlib import Path
+from extractor_sinavid.infrastructure.json_reader import load_document
+from extractor_sinavid.sinavid.table import dataframe_from_json, export_table_csv
+
+documento = load_document(Path("sinavid_estructura.json"))
+tabla = dataframe_from_json(documento)
+
+print(tabla)
+print(tabla.attrs["warnings"])
+export_table_csv(tabla, Path("salidas/sinavid_historial.csv"))
+```
+
+`tabla.attrs["source_pages"]` contiene la página de origen de cada fila en el orden inicial de extracción. Para trazabilidad permanente, cada registro de `periods` en el JSON incluye `source_page` y `raw_text`.
 
 La GUI y el script generan **el mismo esquema JSON, versión 2**:
 
@@ -69,7 +117,7 @@ La GUI y el script generan **el mismo esquema JSON, versión 2**:
 | `pages[].blocks[].lines[].words[]` | Texto, posición y dimensiones de cada palabra. |
 | `pages[].number`, `used_ocr` | Campos conservados de la exportación anterior. |
 | `pages[].page`, `method` | Número de página y método de extracción. |
-| `periods` | Períodos preliminares, con fechas ISO y referencia a la fuente. |
+| `periods` | Institución, fechas ISO, sueldo básico decimal como texto, página y texto fuente. |
 | `warnings` | Limitaciones y fallos detectados durante lectura e interpretación. |
 
 Las coordenadas se expresan en puntos de la página sin rotación. El anonimizador mantiene esos valores; las posiciones corresponden al documento original, incluso después de reemplazar el texto.
@@ -123,7 +171,7 @@ Las pruebas automáticas usan `unittest`, PDFs y datos ficticios. No requieren d
 python -m unittest discover -s tests -v
 ```
 
-Cubren extracción/exportación común, períodos existentes, coordenadas, OCR forzado y fallos, enmascarado, integridad del JSON, reversión exacta, contraseñas incorrectas y prevención de sobrescrituras.
+Cubren extracción/exportación común, reconstrucción de filas por coordenadas, columnas de fechas y sueldo, instituciones, períodos abiertos, exclusión de FOVISSSTE, lectura del JSON, DataFrame, CSV, interfaz, OCR forzado y fallos, enmascarado, integridad del JSON, reversión exacta, contraseñas incorrectas y prevención de sobrescrituras.
 
 La comprobación manual opcional de spaCy se ejecuta expresamente, sin efectos al descubrir las pruebas:
 
@@ -139,8 +187,8 @@ Para validar tu instalación completa con OCR real, ejecuta la extracción sobre
 | --- | --- |
 | `domain` | Modelos y contratos. |
 | `application` | Caso de uso de extracción. |
-| `infrastructure` | PyMuPDF, OCR, estructura de palabras y serialización JSON común. |
-| `sinavid` | Reglas específicas de períodos SINAVID. |
+| `infrastructure` | PyMuPDF, OCR, lectura del JSON, estructura de palabras y serialización común. |
+| `sinavid` | Reconstrucción visual, reglas de historial, DataFrame y exportación CSV. |
 | `presentation` | Interfaz Tkinter. |
 | `privacy` | Enmascarado y recuperación cifrada independientes de archivos y GUI. |
 | `privacy_cli`, `extraction_cli` | Entradas por consola y gestión de archivos. |
@@ -151,6 +199,10 @@ Para validar tu instalación completa con OCR real, ejecuta la extracción sobre
 
 ## Alcance del parser SINAVID
 
-Se conserva la lógica de períodos existente: reconoce el encabezado de historial de cotización, una dependencia/institución con dos puntos y dos fechas DD/MM/AAAA en la misma línea. Excluye la sección FOVISSSTE cuando la identifica.
+El parser reconoce la sección principal **Historial de Cotización**, agrupa las palabras por su posición vertical y ubica las columnas a partir de sus encabezados. El orden de los bloques y líneas del JSON no tiene que coincidir con el orden visual. Identifica los encabezados institucionales, fechas y sueldos aunque cada columna haya sido extraída como una línea independiente.
 
-El parser sigue siendo preliminar y necesita validación con documentos SINAVID representativos. No interpreta períodos abiertos, salarios ni columnas partidas. Las páginas que combinan suficiente texto nativo con imágenes pueden necesitar `--ocr` explícito. Las pruebas sintéticas no sustituyen esa validación.
+La sección **Historial de Cotización FOVISSSTE** se excluye del resultado principal, porque es otra sección y puede repetir los mismos períodos. No se fusionan períodos consecutivos ni se deduplican registros legítimos por fechas o importe. Los datos de plaza actual y las secciones explicativas no se interpretan como filas de cotización.
+
+Se conserva un adaptador para documentos antiguos con etiquetas `Dependencia:`/`Institución:` y dos fechas en una línea, utilizado solamente si no se reconoció una tabla estructurada. Ese formato antiguo puede no aportar sueldo. Las filas con fechas inválidas, invertidas o sin institución reconocible producen advertencias; no se completan con valores inventados.
+
+La interpretación sigue siendo heurística y requiere revisar las advertencias cuando cambia el diseño del documento o el OCR contiene errores. Las páginas que combinan suficiente texto nativo con imágenes pueden necesitar `--ocr` explícito. Las pruebas sintéticas no sustituyen validar los documentos que se usarán en producción.
