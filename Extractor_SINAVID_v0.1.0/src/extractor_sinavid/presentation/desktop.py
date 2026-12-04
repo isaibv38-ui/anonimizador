@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from .. import __version__
 from ..bootstrap import build_extractor
 from ..infrastructure.export import export_json
-from ..sinavid.table import display_rows, export_table_csv, periods_to_frame
+from ..sinavid.table import TABLE_COLUMNS, display_rows, export_table_csv, periods_to_frame
 
 
 class Desktop:
@@ -34,12 +34,12 @@ class Desktop:
         self.tabs.pack(fill="both", expand=True, padx=12, pady=8)
         self.table_tab = ttk.Frame(self.tabs)
         self.tabs.add(self.table_tab, text="Historial de cotización")
-        columns = ("institucion", "fecha_inicio", "fecha_termino", "sueldo_basico")
+        columns = TABLE_COLUMNS
         self.table = ttk.Treeview(self.table_tab, columns=columns, show="headings")
         for key, label, width in zip(
             columns,
-            ("Institución", "Fecha de inicio", "Fecha de término", "Sueldo básico"),
-            (450, 140, 140, 150),
+            ("Institución", "Pagaduría", "Fecha de inicio", "Fecha de término", "Sueldo básico"),
+            (300, 240, 130, 130, 130),
         ):
             self.table.heading(key, text=label)
             self.table.column(key, width=width, minwidth=100,

@@ -24,7 +24,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ocr", action="store_true", help="Intentar OCR en todas las paginas")
     parser.add_argument("--tessdata", help="Carpeta que contiene spa.traineddata")
     parser.add_argument("--texto", action="store_true", help="Imprimir el texto completo extraido")
-    parser.add_argument("--tabla", type=Path, metavar="CSV", help="Exportar institución, inicio, término y sueldo a CSV")
+    parser.add_argument("--tabla", type=Path, metavar="CSV", help="Exportar institución, pagaduría, inicio, término y sueldo a CSV")
     parser.add_argument("--mostrar-tabla", action="store_true", help="Imprimir explícitamente la tabla en consola")
     args = parser.parse_args(argv)
     try:

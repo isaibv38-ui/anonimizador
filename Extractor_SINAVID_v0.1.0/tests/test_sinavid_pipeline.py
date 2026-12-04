@@ -36,12 +36,12 @@ def write_synthetic_pdf(path):
         text(page, 40, 50, "Fecha de Alta: 01/01/2000    Sueldo Básico: $99,999.00")
         text(page, 170, 90, "HISTORIAL DE COTIZACIÓN")
         text(page, 40, 115, "INSTITUTO DE EJEMPLO (IE)")
-        text(page, 50, 130, "INSTITUTO DE EJEMPLO")
+        text(page, 50, 130, "UNIDAD DE PAGO NORTE")
         header(page, 155)
         row(page, 180, "01/02/2017", "31/12/2017", "$12,450.37")
         row(page, 200, "01/01/2018", "31/12/2018", "$13,005.50")
         text(page, 40, 235, "SECRETARÍA DE PRUEBA (SP)")
-        text(page, 50, 250, "SECRETARÍA DE PRUEBA")
+        text(page, 50, 250, "UNIDAD DE PAGO SUR")
         header(page, 275)
         row(page, 300, "01/01/2019", "A LA FECHA", "$14,850.01")
         page = pdf.new_page(width=612, height=792)
@@ -80,6 +80,7 @@ def write_continued_pdf(path):
         page = pdf.new_page(width=612, height=792)
         text(page, 180, 40, "HISTORIAL DE COTIZACIÓN")
         text(page, 40, 70, "Dependencia: INSTITUTO DE EJEMPLO NORTE")
+        text(page, 40, 85, "Pagaduría: UNIDAD DE PAGO CONTINUA")
         for x, label in ((100, "Tipo de Periodo"), (245, "Fecha de Inicio"),
                          (350, "Fecha de Término"), (470, "Sueldo Básico")):
             text(page, x, 100, label)
@@ -99,23 +100,27 @@ class SinavidPipelineTest(unittest.TestCase):
         expected = (
             (write_synthetic_pdf,
              ["INSTITUTO DE EJEMPLO", "INSTITUTO DE EJEMPLO", "SECRETARÍA DE PRUEBA"],
+             ["UNIDAD DE PAGO NORTE", "UNIDAD DE PAGO NORTE", "UNIDAD DE PAGO SUR"],
              [Decimal("12450.37"), Decimal("13005.50"), Decimal("14850.01")], [1, 1, 1]),
             (write_reordered_pdf,
              ["Centro de Prueba Regional"] * 2,
+             [None, None],
              [Decimal("9100.30"), Decimal("9900.15")], [1, 1]),
             (write_continued_pdf,
              ["INSTITUTO DE EJEMPLO NORTE"] * 2 + ["ORGANISMO DE PRUEBA SUR"],
+             ["UNIDAD DE PAGO CONTINUA", "UNIDAD DE PAGO CONTINUA", None],
              [Decimal("8200.00"), Decimal("8900.00"), Decimal("10500.20")], [1, 2, 2]),
         )
         extractor = build_extractor()
         with tempfile.TemporaryDirectory() as directory:
-            for index, (writer, institutions, salaries, pages) in enumerate(expected):
+            for index, (writer, institutions, payroll_units, salaries, pages) in enumerate(expected):
                 with self.subTest(document=writer.__name__):
                     path = Path(directory) / f"variant_{index}.pdf"
                     writer(path)
                     result = extractor.run(path)
                     self.assertFalse(result.warnings)
                     self.assertEqual([p.institution for p in result.periods], institutions)
+                    self.assertEqual([p.payroll_unit for p in result.periods], payroll_units)
                     self.assertEqual([p.base_salary for p in result.periods], salaries)
                     self.assertEqual([p.source_page for p in result.periods], pages)
                     self.assertIsNone(result.periods[-1].end_date)
@@ -123,6 +128,8 @@ class SinavidPipelineTest(unittest.TestCase):
                         self.assertEqual(result.periods[0].start_date, date(2011, 3, 2))
                     json_path = Path(directory) / f"variant_{index}.json"
                     export_json(result, json_path)
+                    self.assertEqual([p["payroll_unit"] for p in result_to_dict(result)["periods"]],
+                                     payroll_units)
                     self.assertEqual(extractor.run(json_path).periods, result.periods)
                     pd.testing.assert_frame_equal(
                         dataframe_from_json(result_to_dict(result)), periods_to_frame(result.periods)
@@ -139,6 +146,8 @@ class SinavidPipelineTest(unittest.TestCase):
             self.assertEqual(len(result.periods), 3)
             self.assertEqual([period.institution for period in result.periods],
                              ["INSTITUTO DE EJEMPLO", "INSTITUTO DE EJEMPLO", "SECRETARÍA DE PRUEBA"])
+            self.assertEqual([period.payroll_unit for period in result.periods],
+                             ["UNIDAD DE PAGO NORTE", "UNIDAD DE PAGO NORTE", "UNIDAD DE PAGO SUR"])
             self.assertEqual(result.periods[0].start_date, date(2017, 2, 1))
             self.assertEqual([period.base_salary for period in result.periods],
                              [Decimal("12450.37"), Decimal("13005.50"), Decimal("14850.01")])
@@ -167,7 +176,8 @@ class SinavidPipelineTest(unittest.TestCase):
             table = dataframe_from_json(original)
             pd.testing.assert_frame_equal(table, periods_to_frame(result.periods))
             self.assertEqual(original, before)
-            original["periods"] = [{"institution": "STALE VALUE MUST NOT BE USED"}]
+            original["periods"] = [{"institution": "STALE VALUE MUST NOT BE USED",
+                                    "payroll_unit": "STALE PAYROLL MUST NOT BE USED"}]
             old_path = Path(directory) / "old_schema.json"
             save_json(original, old_path)
             self.assertEqual(ExtractHistory(reader, SinavidParser()).run(old_path).periods, result.periods)

@@ -29,7 +29,7 @@ class DesktopTableTest(unittest.TestCase):
     def sample_result():
         period = Period(
             "Institución de prueba", date(2020, 1, 1), None, 2,
-            "Fila ficticia", Decimal("1234.56"),
+            "Fila ficticia", Decimal("1234.56"), payroll_unit="Pagaduría de prueba",
         )
         return Result([Page(2, "Texto ficticio")], [period], [])
 
@@ -38,16 +38,16 @@ class DesktopTableTest(unittest.TestCase):
         future.set_result(result)
         self.desktop.poll(future)
 
-    def test_completed_result_displays_four_fields_and_open_term(self):
+    def test_completed_result_displays_five_fields_and_open_term(self):
         self.desktop.source_path = Path("historial.pdf")
         self.complete(self.sample_result())
         self.assertEqual(
             self.desktop.table.insert.call_args.kwargs["values"],
-            ("Institución de prueba", "01/01/2020", "A LA FECHA", "$1,234.56"),
+            ("Institución de prueba", "Pagaduría de prueba", "01/01/2020", "A LA FECHA", "$1,234.56"),
         )
         self.assertEqual(
             list(self.desktop.frame.columns),
-            ["institucion", "fecha_inicio", "fecha_termino", "sueldo_basico"],
+            ["institucion", "pagaduria", "fecha_inicio", "fecha_termino", "sueldo_basico"],
         )
         self.desktop.csv_btn.configure.assert_called_with(state="normal")
         self.desktop.save_btn.configure.assert_called_with(state="normal")
@@ -114,7 +114,7 @@ class DesktopTableTest(unittest.TestCase):
                 build.return_value.run.assert_called_once_with(Path("historial.pdf"))
         chooser.assert_called_once_with(title="Cargar PDF SINAVID", filetypes=[("PDF SINAVID", "*.pdf")])
         self.desktop.table.insert.assert_called_once_with(
-            "", "end", values=("Institución de prueba", "01/01/2020", "A LA FECHA", "$1,234.56"),
+            "", "end", values=("Institución de prueba", "Pagaduría de prueba", "01/01/2020", "A LA FECHA", "$1,234.56"),
         )
         self.desktop.tabs.select.assert_called_once_with(self.desktop.table_tab)
         self.desktop.open_btn.configure.assert_called_with(state="normal")
@@ -131,8 +131,9 @@ class DesktopTableTest(unittest.TestCase):
             dialect = csv.Sniffer().sniff(content, delimiters=",;")
             rows = list(csv.reader(io.StringIO(content), dialect))
             self.assertEqual(len(rows), 2)
-            self.assertEqual(len(rows[0]), 4)
+            self.assertEqual(len(rows[0]), 5)
             self.assertIn("Institución de prueba", rows[1])
+            self.assertEqual(rows[1][1], "Pagaduría de prueba")
             self.assertIn("A LA FECHA", rows[1])
         self.assertIn("Tabla CSV exportada:", self.desktop.status.set.call_args.args[0])
 
