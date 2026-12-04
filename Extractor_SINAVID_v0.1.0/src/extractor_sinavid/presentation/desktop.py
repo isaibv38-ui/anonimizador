@@ -13,26 +13,29 @@ class Desktop:
         self.root = root
         self.result = None
         self.frame = None
+        self.source_path = None
         self.pool = ThreadPoolExecutor(max_workers=1)
         root.title(f"Extractor SINAVID | {__version__}")
         root.geometry("980x660")
         root.minsize(700, 450)
         toolbar = ttk.Frame(root, padding=12)
         toolbar.pack(fill="x")
-        self.open_btn = ttk.Button(toolbar, text="Abrir PDF o JSON", command=self.open)
+        self.open_btn = ttk.Button(toolbar, text="Cargar PDF SINAVID", command=self.open)
         self.open_btn.pack(side="left")
+        self.json_btn = ttk.Button(toolbar, text="Importar JSON", command=self.open_json)
+        self.json_btn.pack(side="left", padx=8)
         self.save_btn = ttk.Button(toolbar, text="Exportar JSON", command=self.save, state="disabled")
         self.save_btn.pack(side="left", padx=8)
         self.csv_btn = ttk.Button(toolbar, text="Exportar tabla CSV", command=self.save_table, state="disabled")
         self.csv_btn.pack(side="left")
-        self.status = tk.StringVar(value="Seleccione un PDF SINAVID o su JSON de extracción.")
+        self.status = tk.StringVar(value="Carga un PDF SINAVID para generar automáticamente la tabla del historial.")
         ttk.Label(root, textvariable=self.status, padding=10).pack(fill="x")
-        tabs = ttk.Notebook(root)
-        tabs.pack(fill="both", expand=True, padx=12, pady=8)
-        table_frame = ttk.Frame(tabs)
-        tabs.add(table_frame, text="Historial de cotización")
+        self.tabs = ttk.Notebook(root)
+        self.tabs.pack(fill="both", expand=True, padx=12, pady=8)
+        self.table_tab = ttk.Frame(self.tabs)
+        self.tabs.add(self.table_tab, text="Historial de cotización")
         columns = ("institucion", "fecha_inicio", "fecha_termino", "sueldo_basico")
-        self.table = ttk.Treeview(table_frame, columns=columns, show="headings")
+        self.table = ttk.Treeview(self.table_tab, columns=columns, show="headings")
         for key, label, width in zip(
             columns,
             ("Institución", "Fecha de inicio", "Fecha de término", "Sueldo básico"),
@@ -41,16 +44,16 @@ class Desktop:
             self.table.heading(key, text=label)
             self.table.column(key, width=width, minwidth=100,
                               anchor="e" if key == "sueldo_basico" else "w")
-        vertical = ttk.Scrollbar(table_frame, orient="vertical", command=self.table.yview)
-        horizontal = ttk.Scrollbar(table_frame, orient="horizontal", command=self.table.xview)
+        vertical = ttk.Scrollbar(self.table_tab, orient="vertical", command=self.table.yview)
+        horizontal = ttk.Scrollbar(self.table_tab, orient="horizontal", command=self.table.xview)
         self.table.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
         self.table.grid(row=0, column=0, sticky="nsew")
         vertical.grid(row=0, column=1, sticky="ns")
         horizontal.grid(row=1, column=0, sticky="ew")
-        table_frame.rowconfigure(0, weight=1)
-        table_frame.columnconfigure(0, weight=1)
-        self.raw = self.text_tab(tabs, "Texto original")
-        self.warnings = self.text_tab(tabs, "Advertencias")
+        self.table_tab.rowconfigure(0, weight=1)
+        self.table_tab.columnconfigure(0, weight=1)
+        self.raw = self.text_tab(self.tabs, "Texto original")
+        self.warnings = self.text_tab(self.tabs, "Advertencias")
         root.protocol("WM_DELETE_WINDOW", self.close)
 
     def text_tab(self, tabs, title):
@@ -72,20 +75,33 @@ class Desktop:
 
     def open(self):
         path = filedialog.askopenfilename(
-            filetypes=[("PDF o JSON SINAVID", "*.pdf *.json"), ("PDF", "*.pdf"), ("JSON", "*.json")]
+            title="Cargar PDF SINAVID", filetypes=[("PDF SINAVID", "*.pdf")]
         )
-        if not path:
-            return
+        if path:
+            self.load_document(Path(path))
+
+    def open_json(self):
+        path = filedialog.askopenfilename(
+            title="Importar JSON de extracción", filetypes=[("JSON de extracción", "*.json")]
+        )
+        if path:
+            self.load_document(Path(path))
+
+    def load_document(self, path: Path):
+        """Read the selected source and prepare the table without intermediate dialogs."""
+        path = Path(path)
+        self.source_path = path
         self.result = None
         self.frame = None
         self.table.delete(*self.table.get_children())
         self.replace(self.raw, "")
         self.replace(self.warnings, "")
         self.open_btn.configure(state="disabled")
+        self.json_btn.configure(state="disabled")
         self.save_btn.configure(state="disabled")
         self.csv_btn.configure(state="disabled")
-        self.status.set("Procesando documento...")
-        future = self.pool.submit(lambda: build_extractor().run(Path(path)))
+        self.status.set(f"Procesando {path.name} para generar la tabla...")
+        future = self.pool.submit(lambda: build_extractor().run(path))
         self.root.after(100, lambda: self.poll(future))
 
     def poll(self, future):
@@ -93,6 +109,7 @@ class Desktop:
             self.root.after(100, lambda: self.poll(future))
             return
         self.open_btn.configure(state="normal")
+        self.json_btn.configure(state="normal")
         try:
             result = future.result()
             frame = periods_to_frame(result.periods, result.warnings)
@@ -111,7 +128,9 @@ class Desktop:
             self.table.insert("", "end", values=values)
         self.replace(self.raw, "\n\n".join(f"--- Pagina {p.number} | OCR: {p.used_ocr} ---\n{p.text}" for p in self.result.pages))
         self.replace(self.warnings, "\n".join(self.result.warnings))
-        self.status.set(f"{len(self.result.pages)} páginas | {len(frame)} filas de cotización | {len(self.result.warnings)} advertencias")
+        self.tabs.select(self.table_tab)
+        filename = self.source_path.name if self.source_path else (result.source_filename or "Documento")
+        self.status.set(f"{filename} | {len(self.result.pages)} páginas | {len(frame)} filas de cotización | {len(self.result.warnings)} advertencias")
         self.save_btn.configure(state="normal")
         self.csv_btn.configure(state="normal" if not frame.empty else "disabled")
 

@@ -1,4 +1,4 @@
-# Extractor y anonimizador SINAVID 0.2.0
+# Extractor y anonimizador SINAVID 0.2.1
 
 Aplicación local en Python para extraer PDFs SINAVID, convertir su JSON de palabras en una tabla de historial de cotización y enmascarar datos personales. La recuperación del JSON original es opcional y requiere un archivo cifrado y una contraseña.
 
@@ -49,9 +49,12 @@ python .\app.py
 
 También queda disponible el comando `extractor-sinavid`.
 
-1. Pulsa **Abrir PDF o JSON** y selecciona el PDF SINAVID o su JSON de extracción ya generado.
-2. Consulta **Historial de cotización**: institución, fecha de inicio, fecha de término y sueldo básico.
-3. Usa **Exportar tabla CSV** para guardar esas cuatro columnas o **Exportar JSON** para conservar palabras, coordenadas y períodos interpretados.
+1. Pulsa **Cargar PDF SINAVID** y selecciona el PDF.
+2. La aplicación lee el documento, genera el JSON de palabras y coordenadas en memoria y construye la tabla automáticamente.
+3. Al terminar, se muestra **Historial de cotización** con institución, fecha de inicio, fecha de término y sueldo básico, incluso si estabas consultando otra pestaña.
+4. Usa **Exportar tabla CSV** para guardar esas cuatro columnas o **Exportar JSON** para conservar palabras, coordenadas y períodos interpretados.
+
+El procesamiento desde PDF es una sola operación: no requiere guardar y volver a abrir el JSON. **Importar JSON** permite reutilizar una extracción que ya tengas. La barra de estado identifica el archivo procesado y el número de filas.
 
 La interfaz conserva las pestañas de texto original y advertencias. Un término abierto aparece como **A LA FECHA** y los sueldos se muestran con dos decimales. Usa selector de archivo; todavía no incluye arrastrar y soltar ni botones de anonimización.
 
