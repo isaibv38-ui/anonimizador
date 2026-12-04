@@ -93,6 +93,8 @@ El flujo compartido es **PDF → estructura JSON de palabras → interpretación
 
 Se usa un **DataFrame de pandas** para filtrar, ordenar y combinar los resultados después. Sus columnas conservan objetos `date` y `Decimal`: no se convierte el dinero a números binarios de punto flotante. `None` en el término representa una etiqueta explícita de período abierto, como **A LA FECHA**; no se sustituye por la fecha actual. Si el sueldo falta o es ilegible, queda vacío y se genera una advertencia.
 
+La tabla de la aplicación, el DataFrame y el CSV se ordenan por **fecha de inicio, de la más reciente a la más antigua**. Los registros con la misma fecha de inicio conservan su orden relativo en el documento.
+
 El CSV usa UTF-8 con BOM, encabezados como los de la tabla anterior, fechas `AAAA-MM-DD` y sueldos sin `$` ni separadores de miles, por ejemplo `12500.50`. El término abierto se escribe `A LA FECHA`. La aplicación muestra las fechas como `DD/MM/AAAA` y los importes con formato monetario. No se sobrescriben archivos existentes.
 
 ### Usar el DataFrame desde Python
@@ -110,7 +112,7 @@ print(tabla.attrs["warnings"])
 export_table_csv(tabla, Path("salidas/sinavid_historial.csv"))
 ```
 
-`tabla.attrs["source_pages"]` contiene la página de origen de cada fila en el orden inicial de extracción. Para trazabilidad permanente, cada registro de `periods` en el JSON incluye `source_page` y `raw_text`.
+`tabla.attrs["source_pages"]` contiene la página de origen de cada fila en el orden del DataFrame generado. Para trazabilidad permanente, cada registro de `periods` en el JSON incluye `source_page` y `raw_text`.
 
 La GUI y el script generan **el mismo esquema JSON, versión 2**:
 

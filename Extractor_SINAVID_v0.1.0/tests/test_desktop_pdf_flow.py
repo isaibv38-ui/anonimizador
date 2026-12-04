@@ -41,9 +41,9 @@ class DesktopPdfFlowTest(unittest.TestCase):
                              ["institucion", "fecha_inicio", "fecha_termino", "sueldo_basico"])
             self.assertEqual(
                 [call.kwargs["values"] for call in desktop.table.insert.call_args_list],
-                [("INSTITUTO DE EJEMPLO", "01/02/2017", "31/12/2017", "$12,450.37"),
+                [("SECRETARÍA DE PRUEBA", "01/01/2019", "A LA FECHA", "$14,850.01"),
                  ("INSTITUTO DE EJEMPLO", "01/01/2018", "31/12/2018", "$13,005.50"),
-                 ("SECRETARÍA DE PRUEBA", "01/01/2019", "A LA FECHA", "$14,850.01")],
+                 ("INSTITUTO DE EJEMPLO", "01/02/2017", "31/12/2017", "$12,450.37")],
             )
             desktop.tabs.select.assert_called_with(desktop.table_tab)
             desktop.open_btn.configure.assert_called_with(state="normal")

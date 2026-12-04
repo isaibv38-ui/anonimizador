@@ -16,18 +16,19 @@ TABLE_COLUMNS = ("institucion", "fecha_inicio", "fecha_termino", "sueldo_basico"
 
 
 def periods_to_frame(periods: list[Period], warnings=()) -> pd.DataFrame:
-    """Keep dates as date objects, open terms as None and salaries as Decimal.
+    """Order rows by newest start date, keeping exact dates and monetary values.
 
     Object columns avoid converting currency to binary floats or imposing the
     limited nanosecond datetime range on dates printed in a document.
     """
+    ordered = sorted(periods, key=lambda period: period.start_date, reverse=True)
     frame = pd.DataFrame(
-        [(p.institution, p.start_date, p.end_date, p.base_salary) for p in periods],
+        [(p.institution, p.start_date, p.end_date, p.base_salary) for p in ordered],
         columns=TABLE_COLUMNS,
         dtype=object,
     )
     frame.attrs["warnings"] = list(warnings)
-    frame.attrs["source_pages"] = [p.source_page for p in periods]
+    frame.attrs["source_pages"] = [p.source_page for p in ordered]
     return frame
 
 
