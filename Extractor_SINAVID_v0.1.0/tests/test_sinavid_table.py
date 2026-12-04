@@ -23,15 +23,17 @@ from extractor_sinavid.sinavid.table import (
 )
 
 
-EXPECTED_COLUMNS = ["institucion", "fecha_inicio", "fecha_termino", "sueldo_basico"]
+EXPECTED_COLUMNS = ["institucion", "pagaduria", "fecha_inicio", "fecha_termino", "sueldo_basico"]
 
 
 def sample_periods():
     return [
         Period('Institución de prueba, Área "A"', date(2000, 2, 1), date(2005, 12, 31),
-               2, "Registro sintético cerrado", Decimal("1234.56")),
+               2, "Registro sintético cerrado", Decimal("1234.56"),
+               payroll_unit='Pagaduría Norte, Área "A"'),
         Period("Institución de prueba B", date(2006, 1, 1), None,
-               2, "Registro sintético vigente", Decimal("98765432109876543210.09")),
+               2, "Registro sintético vigente", Decimal("98765432109876543210.09"),
+               payroll_unit="Unidad de pago B"),
         Period("Institución de prueba C", date(2010, 3, 1), date(2010, 3, 31),
                3, "Registro sintético sin sueldo", None),
     ]
@@ -64,16 +66,21 @@ class SinavidTableTest(TemporaryFolderTest):
         frame = periods_to_frame(periods, warnings)
         self.assertEqual(list(TABLE_COLUMNS), EXPECTED_COLUMNS)
         self.assertEqual(list(frame.columns), EXPECTED_COLUMNS)
-        self.assertEqual(frame.shape, (3, 4))
+        self.assertEqual(frame.shape, (3, 5))
         self.assertTrue(all(dtype == object for dtype in frame.dtypes))
+        self.assertEqual(frame["fecha_inicio"].tolist(),
+                         [date(2010, 3, 1), date(2006, 1, 1), date(2000, 2, 1)])
+        self.assertEqual(frame["pagaduria"].tolist(),
+                         [None, "Unidad de pago B", 'Pagaduría Norte, Área "A"'])
         self.assertIsInstance(frame.at[0, "fecha_inicio"], date)
         self.assertIsInstance(frame.at[0, "fecha_termino"], date)
         self.assertIsNone(frame.at[1, "fecha_termino"])
         self.assertIsInstance(frame.at[1, "sueldo_basico"], Decimal)
         self.assertEqual(frame.at[1, "sueldo_basico"], Decimal("98765432109876543210.09"))
-        self.assertIsNone(frame.at[2, "sueldo_basico"])
+        self.assertIsNone(frame.at[0, "sueldo_basico"])
         self.assertEqual(frame.attrs["warnings"], warnings)
-        self.assertEqual(frame.attrs["source_pages"], [2, 2, 3])
+        self.assertEqual(frame.attrs["source_pages"], [3, 2, 2])
+        self.assertEqual(periods, sample_periods())
 
     def test_empty_frame_keeps_the_same_schema_and_warnings(self):
         frame = periods_to_frame([], ["No hay registros completos"])
@@ -86,14 +93,17 @@ class SinavidTableTest(TemporaryFolderTest):
     def test_display_uses_local_dates_currency_and_explicit_open_term(self):
         rows = display_rows(periods_to_frame(sample_periods()))
         self.assertEqual(rows[0], (
-            'Institución de prueba, Área "A"', "01/02/2000", "31/12/2005", "$1,234.56",
+            "Institución de prueba C", "", "01/03/2010", "31/03/2010", "",
         ))
         self.assertEqual(rows[1][1:], (
-            "01/01/2006", "A LA FECHA", "$98,765,432,109,876,543,210.09",
+            "Unidad de pago B", "01/01/2006", "A LA FECHA", "$98,765,432,109,876,543,210.09",
         ))
-        self.assertEqual(rows[2][3], "")
+        self.assertEqual(rows[2], (
+            'Institución de prueba, Área "A"', 'Pagaduría Norte, Área "A"',
+            "01/02/2000", "31/12/2005", "$1,234.56",
+        ))
 
-    def test_csv_preserves_exact_values_bom_and_four_columns(self):
+    def test_csv_preserves_exact_values_bom_and_five_columns(self):
         output = self.root / "salidas" / "historial.csv"
         export_table_csv(periods_to_frame(sample_periods()), output)
         self.assertTrue(output.read_bytes().startswith(b"\xef\xbb\xbf"))
@@ -101,9 +111,10 @@ class SinavidTableTest(TemporaryFolderTest):
             rows = list(csv.reader(stream))
         self.assertEqual(rows, [
             EXPECTED_COLUMNS,
-            ['Institución de prueba, Área "A"', "2000-02-01", "2005-12-31", "1234.56"],
-            ["Institución de prueba B", "2006-01-01", "A LA FECHA", "98765432109876543210.09"],
-            ["Institución de prueba C", "2010-03-01", "2010-03-31", ""],
+            ["Institución de prueba C", "", "2010-03-01", "2010-03-31", ""],
+            ["Institución de prueba B", "Unidad de pago B", "2006-01-01", "A LA FECHA", "98765432109876543210.09"],
+            ['Institución de prueba, Área "A"', 'Pagaduría Norte, Área "A"',
+             "2000-02-01", "2005-12-31", "1234.56"],
         ])
 
     def test_csv_does_not_replace_an_existing_file(self):
@@ -131,7 +142,7 @@ class SinavidTableTest(TemporaryFolderTest):
                                                     "Revisar registro sintético"])) as parser:
             frame = dataframe_from_json(document)
         parser.assert_called_once_with(document)
-        self.assertEqual(frame.at[0, "institucion"], sample_periods()[0].institution)
+        self.assertEqual(frame.at[0, "institucion"], sample_periods()[2].institution)
         self.assertEqual(frame.attrs["warnings"], [
             "OCR incompleto en página sintética", "Revisar registro sintético",
         ])
@@ -243,11 +254,13 @@ class SinavidTableCliTest(TemporaryFolderTest):
         self.assertIn("Advertencia sintética de lectura", stderr)
         result = json.loads(output.read_text(encoding="utf-8"))
         self.assertEqual(result["periods"][1]["base_salary"], "98765432109876543210.09")
+        self.assertEqual(result["periods"][0]["payroll_unit"], sample_periods()[0].payroll_unit)
         self.assertTrue(csv_output.read_bytes().startswith(b"\xef\xbb\xbf"))
         with csv_output.open(encoding="utf-8-sig", newline="") as stream:
             rows = list(csv.reader(stream))
         self.assertEqual(rows[0], EXPECTED_COLUMNS)
-        self.assertEqual(rows[2][2:], ["A LA FECHA", "98765432109876543210.09"])
+        self.assertEqual(rows[2][1], "Unidad de pago B")
+        self.assertEqual(rows[2][3:], ["A LA FECHA", "98765432109876543210.09"])
 
     def test_table_rows_are_not_printed_without_the_preview_flag(self):
         code, stdout, stderr, _ = self.run_cli("--tabla", self.root / "tabla.csv")

@@ -31,6 +31,7 @@ class Period:
     source_page: int
     raw_text: str
     base_salary: Decimal | None = None
+    payroll_unit: str | None = None
 
 
 @dataclass

@@ -13,7 +13,9 @@ def normalized(text: str) -> str:
 
 
 DATE = re.compile(r"\b(?:\d{1,2}/\d{1,2}/\d{4}|\d{1,2}-\d{1,2}-\d{4})\b")
-INSTITUTION = re.compile(r"^(?:dependencia|institucion)\s*:\s*(.+)$", re.I)
+INSTITUTION = re.compile(r"^(?:ramo|dependencia|institucion)\s*:\s*(.*)$", re.I)
+PAYROLL_UNIT = re.compile(r"^pagaduria\s*:\s*(.*)$", re.I)
+ACRONYM = re.compile(r"\s+\([A-ZÁÉÍÓÚÑ0-9&._ -]{2,50}\)\s*$")
 
 OPEN_END = {"alafecha", "vigente", "actual", "actualidad", "enactivo"}
 MONEY = re.compile(r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?")
@@ -37,6 +39,19 @@ class Columns:
         return tuple(" ".join(parts) for parts in values)
 
 
+@dataclass(frozen=True)
+class HistoryNames:
+    institution: str = ""
+    payroll_unit: str | None = None
+    institution_left: float | None = None
+    payroll_left: float | None = None
+
+
+def _name_label(text: str) -> bool:
+    key = normalized(text)
+    return bool(INSTITUTION.match(key) or PAYROLL_UNIT.match(key))
+
+
 def _anchor(words: list[PositionedWord], *labels: str):
     pattern = re.compile(r"\b(?:" + "|".join(re.escape(label) for label in labels) + r")\b")
     matches = [word for word in words if pattern.search(normalized(word.text))]
@@ -48,7 +63,7 @@ def _header(rows: list[VisualRow], index: int):
     """Recognize complete or vertically wrapped headings, without fixed x positions."""
     first = rows[index]
     key = normalized(first.text)
-    if INSTITUTION.match(key) or not re.search(r"\b(fecha|inicio|ingreso|alta|termino|fin|baja|sueldo|salario|tipo)\b", key):
+    if _name_label(key) or not re.search(r"\b(fecha|inicio|ingreso|alta|termino|fin|baja|sueldo|salario|tipo)\b", key):
         return None
     if _name_candidate(first) and not re.search(r"\b(fecha|sueldo|salario|tipo)\b", key):
         return None
@@ -115,11 +130,10 @@ def _history_heading(rows: list[VisualRow], index: int):
 
 
 def _clean_institution(text: str) -> str:
-    match = INSTITUTION.match(normalized(text))
-    if match:
+    if _name_label(text):
         text = text.split(":", 1)[1]
     # Remove a terminal acronym, not arbitrary parenthetical descriptive text.
-    text = re.sub(r"\s+\([A-ZÁÉÍÓÚÑ0-9&._ -]{2,50}\)\s*$", "", text)
+    text = ACRONYM.sub("", text)
     return " ".join(text.split())
 
 
@@ -127,6 +141,8 @@ def _name_candidate(row: VisualRow) -> bool:
     text = normalized(row.text)
     if DATE.search(text) or "$" in text:
         return False
+    if _name_label(text):
+        return True
     if re.search(r"\b(fecha|sueldo|salario|cotizacion|certificado|inicio|termino|basico|periodo)\b", text):
         return False
     if text.startswith(("tipo de periodo", "pagina ", "sello digital", "expediente electronico",
@@ -137,33 +153,83 @@ def _name_candidate(row: VisualRow) -> bool:
     return len(words) >= 2 or (len(words) == 1 and len(words[0]) >= 3 and words[0].isupper())
 
 
-def _institution(candidates: list[VisualRow], header: VisualRow) -> str:
-    nearby = [row for row in candidates
-              if header.y0 - row.y1 <= header.height * 8
-              and _name_candidate(row)]
-    if not nearby:
-        return ""
-    explicit = [row for row in nearby if INSTITUTION.match(normalized(row.text))]
-    if explicit:
-        selected = [explicit[-1]]
-        for row in nearby[nearby.index(explicit[-1]) + 1:]:
-            if (abs(row.x0 - selected[0].x0) > header.height * 0.5
-                    or row.y0 - selected[-1].y1 > header.height * 1.5):
-                break
-            selected.append(row)
-    else:
-        # Exterior headings may be left-aligned or centered and wrap over lines.
-        left = min(row.x0 for row in nearby)
-        selected = [row for row in nearby if abs(row.x0 - left) <= header.height * 0.5]
-        centers = [(row.x0 + max(word.x1 for word in row.words)) / 2 for row in nearby]
-        if max(centers) - min(centers) <= header.height * 0.5:
-            selected = nearby
+def _joined_name(rows: list[VisualRow]) -> str:
     parts = []
-    for row in selected:
+    for row in rows:
         cleaned = _clean_institution(row.text)
-        if not parts or normalized(cleaned) != normalized(parts[-1]):
+        if cleaned and (not parts or normalized(cleaned) != normalized(parts[-1])):
             parts.append(cleaned)
     return _clean_institution(" ".join(parts))
+
+
+def _outer_rows(rows: list[VisualRow], tolerance: float) -> list[VisualRow]:
+    """Keep wrapped left-aligned or centered names at one hierarchy level."""
+    if not rows:
+        return []
+    centers = [(row.x0 + max(word.x1 for word in row.words)) / 2 for row in rows]
+    # An exterior heading ending in its acronym can share the center of the
+    # indented name below it. It still identifies two hierarchy levels.
+    acronym_before_indent = any(
+        ACRONYM.search(row.text) and any(later.x0 > row.x0 + tolerance for later in rows[i + 1:])
+        for i, row in enumerate(rows))
+    if max(centers) - min(centers) <= tolerance and not acronym_before_indent:
+        return rows
+    left = min(row.x0 for row in rows)
+    return [row for row in rows if abs(row.x0 - left) <= tolerance]
+
+
+def _label_rows(rows: list[VisualRow], start: int, height: float) -> list[VisualRow]:
+    selected = [rows[start]]
+    for row in rows[start + 1:]:
+        if (_name_label(row.text) or abs(row.x0 - selected[0].x0) > height * 0.5
+                or row.y0 - selected[-1].y1 > height * 1.5):
+            break
+        selected.append(row)
+    return selected
+
+
+def _history_names(candidates: list[VisualRow], header: VisualRow,
+                   current: HistoryNames) -> HistoryNames:
+    nearby = [row for row in candidates
+              if header.y0 - row.y1 <= header.height * 8 and _name_candidate(row)]
+    if not nearby:
+        return HistoryNames() if candidates else current
+    tolerance = header.height * 0.5
+    explicit = [i for i, row in enumerate(nearby) if INSTITUTION.match(normalized(row.text))]
+    # A new institution starts a new context; its predecessor's pagaduria must
+    # never be assigned to it merely because the new document omits that field.
+    start = explicit[-1] if explicit else 0
+    payroll_labels = [i for i in range(start, len(nearby))
+                      if PAYROLL_UNIT.match(normalized(nearby[i].text))]
+    if explicit:
+        institution_rows = _label_rows(nearby, start, header.height)
+    elif payroll_labels:
+        institution_rows = _outer_rows(nearby[:payroll_labels[0]], tolerance)
+    else:
+        # A following indented subheading can introduce another pagaduria for
+        # the same ramo without repeating the exterior heading.
+        if (current.institution and current.institution_left is not None
+                and current.payroll_left is not None
+                and current.payroll_left - current.institution_left > tolerance
+                and all(abs(row.x0 - current.payroll_left) <= tolerance for row in nearby)):
+            return HistoryNames(current.institution, _joined_name(nearby) or None,
+                                current.institution_left, current.payroll_left)
+        institution_rows = _outer_rows(nearby, tolerance)
+    if payroll_labels:
+        payroll_rows = _label_rows(nearby, payroll_labels[-1], header.height)
+    elif institution_rows:
+        following = nearby[nearby.index(institution_rows[-1]) + 1:]
+        payroll_rows = _outer_rows(
+            [row for row in following if row.x0 > institution_rows[0].x0 + tolerance], tolerance)
+    else:
+        payroll_rows = []
+    if institution_rows:
+        institution = _joined_name(institution_rows)
+        left = min(row.x0 for row in institution_rows)
+    else:
+        institution, left = current.institution, current.institution_left
+    return HistoryNames(institution, _joined_name(payroll_rows) or None, left,
+                        min((row.x0 for row in payroll_rows), default=None))
 
 
 def _date(text: str):
@@ -215,7 +281,7 @@ class SinavidParser:
 
         active = False
         columns = None
-        institution = ""
+        names = HistoryNames()
         found_table = False
         records = []
         for number, rows, _ in prepared:
@@ -225,7 +291,7 @@ class SinavidParser:
                 row = rows[index]
                 key = normalized(row.text).strip()
                 if "fovissste" in key and "cotizacion" in key:
-                    active, columns, institution = False, None, ""
+                    active, columns, names = False, None, HistoryNames()
                     candidates.clear()
                     index += 1
                     continue
@@ -233,12 +299,12 @@ class SinavidParser:
                 if heading:
                     fovissste, consumed = heading
                     if fovissste:
-                        active, columns, institution = False, None, ""
+                        active, columns, names = False, None, HistoryNames()
                         candidates.clear()
                         index += consumed
                         continue
                     if not active:
-                        institution, columns = "", None
+                        names, columns = HistoryNames(), None
                     # Repeated section titles on a continuation page need not
                     # repeat the column headings; retain the established layout.
                     active = True
@@ -246,7 +312,7 @@ class SinavidParser:
                     index += consumed
                     continue
                 if key.startswith(SECTION_END):
-                    active, columns, institution = False, None, ""
+                    active, columns, names = False, None, HistoryNames()
                     candidates.clear()
                 if not active:
                     index += 1
@@ -260,16 +326,15 @@ class SinavidParser:
                     found_table = True
                     if columns is None:
                         warnings.append(f"Página {number}: encabezados del historial ambiguos o incompletos; se omitió la tabla.")
+                        names = HistoryNames()
                         candidates.clear()
                         index += consumed
                         continue
-                    identified = _institution(candidates, row)
-                    if identified:
-                        institution = identified
+                    names = _history_names(candidates, row, names)
                     candidates.clear()
                     index += consumed
                     continue
-                if columns:
+                if columns and not _name_label(row.text):
                     start_text, end_text, salary_text = columns.cells(row)
                     is_data = bool(DATE.search(re.sub(r"\s+", "", start_text))
                                    or DATE.search(re.sub(r"\s+", "", end_text))
@@ -278,11 +343,10 @@ class SinavidParser:
                                    or ("$" in salary_text and (start_text or end_text)))
                     if is_data:
                         if candidates:
-                            explicit = [candidate for candidate in candidates
-                                        if INSTITUTION.match(normalized(candidate.text))]
-                            institution = _institution(candidates, row) if explicit else ""
+                            explicit = any(_name_label(candidate.text) for candidate in candidates)
+                            names = _history_names(candidates, row, names) if explicit else HistoryNames()
                         candidates.clear()
-                        if not institution:
+                        if not names.institution:
                             warnings.append(f"Página {number}: fila sin institución reconocida; se omitió.")
                             index += 1
                             continue
@@ -298,12 +362,14 @@ class SinavidParser:
                         salary = _salary(salary_text)
                         if salary is None:
                             warnings.append(f"Página {number}: sueldo básico ausente o inválido; se conserva el período sin importe.")
-                        records.append(Period(institution, start, end, number, row.text, salary))
+                        records.append(Period(names.institution, start, end, number, row.text, salary,
+                                              payroll_unit=names.payroll_unit))
                         index += 1
                         continue
                 if _name_candidate(row):
                     # Resolve a new name at the next table heading or data row.
-                    # Unlabelled candidates cannot inherit the previous employer.
+                    # Without repeated columns, labels are required to safely
+                    # identify a change of institution or pagaduria.
                     candidates.append(row)
                     candidates = candidates[-8:]
                 index += 1
@@ -320,6 +386,7 @@ class SinavidParser:
         records, warnings = [], []
         active = found = False
         institution = ""
+        payroll_unit = None
         for page in pages:
             for line in page.text.splitlines():
                 line = line.strip()
@@ -327,18 +394,26 @@ class SinavidParser:
                 if "fovissste" in key and "cotizacion" in key:
                     active = False
                     institution = ""
+                    payroll_unit = None
                     continue
                 if key.startswith("historial de cotizacion"):
+                    if not active:
+                        institution, payroll_unit = "", None
                     active = found = True
                     continue
                 if key.startswith(("regimen pensionario", "sello digital", "datos de familiares")):
                     active = False
                     institution = ""
+                    payroll_unit = None
                 if not active:
                     continue
                 match = INSTITUTION.match(line) or INSTITUTION.match(key)
                 if match:
                     institution = line.split(":", 1)[1].strip()
+                    payroll_unit = None
+                    continue
+                if PAYROLL_UNIT.match(key):
+                    payroll_unit = line.split(":", 1)[1].strip() or None
                     continue
                 dates = DATE.findall(line)
                 if len(dates) != 2:
@@ -355,7 +430,8 @@ class SinavidParser:
                 except ValueError:
                     warnings.append(f"Pagina {page.number}: fechas invalidas o invertidas.")
                     continue
-                records.append(Period(institution, start, end, page.number, line))
+                records.append(Period(institution, start, end, page.number, line,
+                                      payroll_unit=payroll_unit))
         if not found:
             warnings.append("No se identifico el encabezado del historial de cotizacion.")
         if not records:

@@ -51,8 +51,8 @@ También queda disponible el comando `extractor-sinavid`.
 
 1. Pulsa **Cargar PDF SINAVID** y selecciona el PDF.
 2. La aplicación lee el documento, genera el JSON de palabras y coordenadas en memoria y construye la tabla automáticamente.
-3. Al terminar, se muestra **Historial de cotización** con institución, fecha de inicio, fecha de término y sueldo básico, incluso si estabas consultando otra pestaña.
-4. Usa **Exportar tabla CSV** para guardar esas cuatro columnas o **Exportar JSON** para conservar palabras, coordenadas y períodos interpretados.
+3. Al terminar, se muestra **Historial de cotización** con institución, pagaduría, fecha de inicio, fecha de término y sueldo básico, incluso si estabas consultando otra pestaña.
+4. Usa **Exportar tabla CSV** para guardar esas cinco columnas o **Exportar JSON** para conservar palabras, coordenadas y períodos interpretados.
 
 El procesamiento desde PDF es una sola operación: no requiere guardar y volver a abrir el JSON. **Importar JSON** permite reutilizar una extracción que ya tengas. La barra de estado identifica el archivo procesado y el número de filas.
 
@@ -86,12 +86,17 @@ El flujo compartido es **PDF → estructura JSON de palabras → interpretación
 
 | Columna del DataFrame/CSV | Contenido | Tipo en Python |
 | --- | --- | --- |
-| `institucion` | Nombre de la institución correspondiente a cada período. | `str` |
+| `institucion` | Nombre de la institución o ramo correspondiente a cada período. | `str` |
+| `pagaduria` | Nombre de la pagaduría identificada en el encabezado de ese grupo de períodos. | `str` / `None` |
 | `fecha_inicio` | Fecha inicial del período. | `datetime.date` |
 | `fecha_termino` | Fecha final o período abierto. | `datetime.date` / `None` |
 | `sueldo_basico` | Importe leído del documento, sin calcular ni actualizar su valor. | `Decimal` / `None` |
 
 Se usa un **DataFrame de pandas** para filtrar, ordenar y combinar los resultados después. Sus columnas conservan objetos `date` y `Decimal`: no se convierte el dinero a números binarios de punto flotante. `None` en el término representa una etiqueta explícita de período abierto, como **A LA FECHA**; no se sustituye por la fecha actual. Si el sueldo falta o es ilegible, queda vacío y se genera una advertencia.
+
+Institución y pagaduría se conservan por separado, incluso cuando sus nombres coinciden. Si el documento no permite identificar una pagaduría, se conserva `None` y la celda queda vacía en la aplicación y el CSV. No se copia el nombre de la institución para completar ese dato.
+
+La tabla de la aplicación, el DataFrame y el CSV se ordenan por **fecha de inicio, de la más reciente a la más antigua**. Los registros con la misma fecha de inicio conservan su orden relativo en el documento.
 
 El CSV usa UTF-8 con BOM, encabezados como los de la tabla anterior, fechas `AAAA-MM-DD` y sueldos sin `$` ni separadores de miles, por ejemplo `12500.50`. El término abierto se escribe `A LA FECHA`. La aplicación muestra las fechas como `DD/MM/AAAA` y los importes con formato monetario. No se sobrescriben archivos existentes.
 
@@ -110,7 +115,7 @@ print(tabla.attrs["warnings"])
 export_table_csv(tabla, Path("salidas/sinavid_historial.csv"))
 ```
 
-`tabla.attrs["source_pages"]` contiene la página de origen de cada fila en el orden inicial de extracción. Para trazabilidad permanente, cada registro de `periods` en el JSON incluye `source_page` y `raw_text`.
+`tabla.attrs["source_pages"]` contiene la página de origen de cada fila en el orden del DataFrame generado. Para trazabilidad permanente, cada registro de `periods` en el JSON incluye `source_page` y `raw_text`.
 
 La GUI y el script generan **el mismo esquema JSON, versión 2**:
 
@@ -120,8 +125,10 @@ La GUI y el script generan **el mismo esquema JSON, versión 2**:
 | `pages[].blocks[].lines[].words[]` | Texto, posición y dimensiones de cada palabra. |
 | `pages[].number`, `used_ocr` | Campos conservados de la exportación anterior. |
 | `pages[].page`, `method` | Número de página y método de extracción. |
-| `periods` | Institución, fechas ISO, sueldo básico decimal como texto, página y texto fuente. |
+| `periods` | Institución (`institution`), pagaduría (`payroll_unit`), fechas ISO, sueldo básico decimal como texto, página y texto fuente. |
 | `warnings` | Limitaciones y fallos detectados durante lectura e interpretación. |
+
+`payroll_unit` es un campo opcional de los períodos; se exporta como `null` cuando no se identifica una pagaduría. Los JSON anteriores siguen siendo compatibles porque la extracción utiliza las palabras de `pages`.
 
 Las coordenadas se expresan en puntos de la página sin rotación. El anonimizador mantiene esos valores; las posiciones corresponden al documento original, incluso después de reemplazar el texto.
 
@@ -174,7 +181,7 @@ Las pruebas automáticas usan `unittest`, PDFs y datos ficticios. No requieren d
 python -m unittest discover -s tests -v
 ```
 
-Cubren extracción/exportación común, reconstrucción de filas por coordenadas, columnas de fechas y sueldo, instituciones, períodos abiertos, exclusión de FOVISSSTE, lectura del JSON, DataFrame, CSV, interfaz, OCR forzado y fallos, enmascarado, integridad del JSON, reversión exacta, contraseñas incorrectas y prevención de sobrescrituras.
+Cubren extracción/exportación común, reconstrucción de filas por coordenadas, columnas de fechas y sueldo, instituciones y pagadurías, períodos abiertos, exclusión de FOVISSSTE, lectura del JSON, DataFrame, CSV, interfaz, OCR forzado y fallos, enmascarado, integridad del JSON, reversión exacta, contraseñas incorrectas y prevención de sobrescrituras.
 
 La comprobación manual opcional de spaCy se ejecuta expresamente, sin efectos al descubrir las pruebas:
 
@@ -206,10 +213,12 @@ El parser reconoce la sección principal **Historial de Cotización**, agrupa la
 
 Cada documento aporta sus propias instituciones, filas, páginas y posiciones de columnas. Se reconocen encabezados equivalentes de inicio/ingreso/alta, término/fin/baja y sueldo/salario básico/base, aunque cambie el orden de las columnas. Las fechas numéricas admiten día y mes de uno o dos dígitos, con `/` o `-` y año de cuatro dígitos; se comprueba que existan en el calendario.
 
-Las instituciones pueden aparecer en encabezados centrados o con etiquetas explícitas `Dependencia:`/`Institución:`. Una etiqueta explícita permite cambiar de institución sin repetir las columnas. Una continuación conserva la tabla mientras siga dentro del historial principal, aunque repita el título de la sección sin repetir los encabezados de columnas.
+Las instituciones pueden aparecer en encabezados centrados o con etiquetas explícitas `Ramo:`/`Dependencia:`/`Institución:`. La pagaduría se obtiene del subencabezado con sangría bajo la institución o de una etiqueta `Pagaduría:`. Los nombres que ocupan varias líneas alineadas o centradas se conservan completos; sin una señal que distinga ambos niveles no se inventa una pagaduría.
+
+Una etiqueta explícita permite cambiar de institución o pagaduría sin repetir las columnas. Una pagaduría con sangría y encabezados de columnas repetidos puede continuar bajo el mismo ramo. Al identificar una institución nueva, se descarta la pagaduría anterior. Una continuación de página conserva ambos nombres mientras siga dentro del historial principal, aunque repita el título de la sección sin repetir los encabezados de columnas.
 
 La sección **Historial de Cotización FOVISSSTE** se excluye del resultado principal, porque es otra sección y puede repetir los mismos períodos. No se fusionan períodos consecutivos ni se deduplican registros legítimos por fechas o importe. Los datos de plaza actual y las secciones explicativas no se interpretan como filas de cotización.
 
-Se conserva un adaptador para documentos antiguos con etiquetas `Dependencia:`/`Institución:` y dos fechas en una línea, utilizado solamente si no se reconoció una tabla estructurada. Ese formato antiguo puede no aportar sueldo. Las filas con fechas inválidas, invertidas o sin institución reconocible producen advertencias; no se completan con valores inventados.
+Se conserva un adaptador para documentos antiguos con etiquetas `Ramo:`/`Dependencia:`/`Institución:`, una `Pagaduría:` opcional y dos fechas en una línea, utilizado solamente si no se reconoció una tabla estructurada. Ese formato antiguo puede no aportar sueldo. Las filas con fechas inválidas, invertidas o sin institución reconocible producen advertencias; no se completan con valores inventados.
 
 La interpretación sigue siendo heurística y requiere revisar las advertencias cuando cambia el diseño del documento o el OCR contiene errores. Las páginas que combinan suficiente texto nativo con imágenes pueden necesitar `--ocr` explícito. Las pruebas sintéticas no sustituyen validar los documentos que se usarán en producción.
