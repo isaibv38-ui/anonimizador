@@ -204,6 +204,10 @@ Para validar tu instalación completa con OCR real, ejecuta la extracción sobre
 
 El parser reconoce la sección principal **Historial de Cotización**, agrupa las palabras por su posición vertical y ubica las columnas a partir de sus encabezados. El orden de los bloques y líneas del JSON no tiene que coincidir con el orden visual. Identifica los encabezados institucionales, fechas y sueldos aunque cada columna haya sido extraída como una línea independiente.
 
+Cada documento aporta sus propias instituciones, filas, páginas y posiciones de columnas. Se reconocen encabezados equivalentes de inicio/ingreso/alta, término/fin/baja y sueldo/salario básico/base, aunque cambie el orden de las columnas. Las fechas numéricas admiten día y mes de uno o dos dígitos, con `/` o `-` y año de cuatro dígitos; se comprueba que existan en el calendario.
+
+Las instituciones pueden aparecer en encabezados centrados o con etiquetas explícitas `Dependencia:`/`Institución:`. Una etiqueta explícita permite cambiar de institución sin repetir las columnas. Una continuación conserva la tabla mientras siga dentro del historial principal, aunque repita el título de la sección sin repetir los encabezados de columnas.
+
 La sección **Historial de Cotización FOVISSSTE** se excluye del resultado principal, porque es otra sección y puede repetir los mismos períodos. No se fusionan períodos consecutivos ni se deduplican registros legítimos por fechas o importe. Los datos de plaza actual y las secciones explicativas no se interpretan como filas de cotización.
 
 Se conserva un adaptador para documentos antiguos con etiquetas `Dependencia:`/`Institución:` y dos fechas en una línea, utilizado solamente si no se reconoció una tabla estructurada. Ese formato antiguo puede no aportar sueldo. Las filas con fechas inválidas, invertidas o sin institución reconocible producen advertencias; no se completan con valores inventados.

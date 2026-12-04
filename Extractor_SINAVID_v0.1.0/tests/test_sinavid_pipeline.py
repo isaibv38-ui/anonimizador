@@ -52,7 +52,84 @@ def write_synthetic_pdf(path):
         pdf.save(path)
 
 
+def write_reordered_pdf(path):
+    """A different page size, centered institution and salary-first columns."""
+    with pymupdf.open() as pdf:
+        page = pdf.new_page(width=720, height=900)
+        for x, y, value in (
+            (220, 45, "Historial de Cotización"),
+            (185, 80, "Institución: Centro de Prueba Regional"),
+            (80, 115, "Salario básico"), (300, 115, "Fecha de Alta"), (470, 115, "Fecha de Baja"),
+            (95, 145, "$9,100.30"), (305, 145, "2-3-2011"), (480, 145, "31-12-2011"),
+            (95, 170, "$9,900.15"), (305, 170, "1-1-2012"), (480, 170, "VIGENTE"),
+        ):
+            page.insert_text((x, y), value, fontsize=9)
+        pdf.save(path)
+
+
+def write_continued_pdf(path):
+    """A repeated section title without repeating the table's columns."""
+    def text(page, x, y, value):
+        page.insert_text((x, y), value, fontsize=9)
+
+    def row(page, y, start, end, salary):
+        for x, value in ((100, "CERTIFICADO"), (250, start), (360, end), (485, salary)):
+            text(page, x, y, value)
+
+    with pymupdf.open() as pdf:
+        page = pdf.new_page(width=612, height=792)
+        text(page, 180, 40, "HISTORIAL DE COTIZACIÓN")
+        text(page, 40, 70, "Dependencia: INSTITUTO DE EJEMPLO NORTE")
+        for x, label in ((100, "Tipo de Periodo"), (245, "Fecha de Inicio"),
+                         (350, "Fecha de Término"), (470, "Sueldo Básico")):
+            text(page, x, 100, label)
+        row(page, 130, "01/01/2015", "31/12/2015", "$8,200.00")
+        text(page, 20, 750, "Sello Digital")
+
+        page = pdf.new_page(width=612, height=792)
+        text(page, 180, 45, "HISTORIAL DE COTIZACIÓN (CONTINUACIÓN)")
+        row(page, 80, "01/01/2016", "31/12/2016", "$8,900.00")
+        text(page, 40, 120, "Institución: ORGANISMO DE PRUEBA SUR")
+        row(page, 150, "01/01/2017", "A LA FECHA", "$10,500.20")
+        pdf.save(path)
+
+
 class SinavidPipelineTest(unittest.TestCase):
+    def test_different_documents_reuse_the_same_extractor_and_roundtrip_json(self):
+        expected = (
+            (write_synthetic_pdf,
+             ["INSTITUTO DE EJEMPLO", "INSTITUTO DE EJEMPLO", "SECRETARÍA DE PRUEBA"],
+             [Decimal("12450.37"), Decimal("13005.50"), Decimal("14850.01")], [1, 1, 1]),
+            (write_reordered_pdf,
+             ["Centro de Prueba Regional"] * 2,
+             [Decimal("9100.30"), Decimal("9900.15")], [1, 1]),
+            (write_continued_pdf,
+             ["INSTITUTO DE EJEMPLO NORTE"] * 2 + ["ORGANISMO DE PRUEBA SUR"],
+             [Decimal("8200.00"), Decimal("8900.00"), Decimal("10500.20")], [1, 2, 2]),
+        )
+        extractor = build_extractor()
+        with tempfile.TemporaryDirectory() as directory:
+            for index, (writer, institutions, salaries, pages) in enumerate(expected):
+                with self.subTest(document=writer.__name__):
+                    path = Path(directory) / f"variant_{index}.pdf"
+                    writer(path)
+                    result = extractor.run(path)
+                    self.assertFalse(result.warnings)
+                    self.assertEqual([p.institution for p in result.periods], institutions)
+                    self.assertEqual([p.base_salary for p in result.periods], salaries)
+                    self.assertEqual([p.source_page for p in result.periods], pages)
+                    self.assertIsNone(result.periods[-1].end_date)
+                    if writer is write_reordered_pdf:
+                        self.assertEqual(result.periods[0].start_date, date(2011, 3, 2))
+                    json_path = Path(directory) / f"variant_{index}.json"
+                    export_json(result, json_path)
+                    self.assertEqual(extractor.run(json_path).periods, result.periods)
+                    pd.testing.assert_frame_equal(
+                        dataframe_from_json(result_to_dict(result)), periods_to_frame(result.periods)
+                    )
+            first = extractor.run(Path(directory) / "variant_0.pdf")
+            self.assertEqual([p.institution for p in first.periods], expected[0][1])
+
     def test_native_pdf_export_and_json_import_produce_identical_table(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "synthetic.pdf"
