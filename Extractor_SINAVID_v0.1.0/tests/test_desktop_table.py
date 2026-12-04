@@ -20,7 +20,8 @@ class DesktopTableTest(unittest.TestCase):
         self.desktop.pool = Mock()
         self.desktop.result = None
         self.desktop.frame = None
-        for name in ("table", "open_btn", "save_btn", "csv_btn", "status", "raw", "warnings"):
+        self.desktop.source_path = None
+        for name in ("table", "tabs", "table_tab", "open_btn", "json_btn", "save_btn", "csv_btn", "status", "raw", "warnings"):
             setattr(self.desktop, name, Mock())
         self.desktop.table.get_children.return_value = ()
 
@@ -38,6 +39,7 @@ class DesktopTableTest(unittest.TestCase):
         self.desktop.poll(future)
 
     def test_completed_result_displays_four_fields_and_open_term(self):
+        self.desktop.source_path = Path("historial.pdf")
         self.complete(self.sample_result())
         self.assertEqual(
             self.desktop.table.insert.call_args.kwargs["values"],
@@ -49,6 +51,11 @@ class DesktopTableTest(unittest.TestCase):
         )
         self.desktop.csv_btn.configure.assert_called_with(state="normal")
         self.desktop.save_btn.configure.assert_called_with(state="normal")
+        self.desktop.open_btn.configure.assert_called_with(state="normal")
+        self.desktop.json_btn.configure.assert_called_with(state="normal")
+        self.desktop.tabs.select.assert_called_once_with(self.desktop.table_tab)
+        self.assertEqual(self.desktop.status.set.call_args.args[0],
+                         "historial.pdf | 1 páginas | 1 filas de cotización | 0 advertencias")
 
     def test_empty_result_keeps_warnings_reviewable_and_csv_disabled(self):
         self.complete(Result([Page(1, "Sin tabla")], [], ["No se reconocieron filas."]))
@@ -56,6 +63,7 @@ class DesktopTableTest(unittest.TestCase):
         self.desktop.csv_btn.configure.assert_called_with(state="disabled")
         self.desktop.save_btn.configure.assert_called_with(state="normal")
         self.desktop.warnings.insert.assert_called_with("1.0", "No se reconocieron filas.")
+        self.desktop.tabs.select.assert_called_once_with(self.desktop.table_tab)
 
     def test_failed_extraction_clears_result_and_disables_exports(self):
         future = Future()
@@ -66,25 +74,51 @@ class DesktopTableTest(unittest.TestCase):
         self.assertIsNone(self.desktop.frame)
         self.desktop.csv_btn.configure.assert_called_with(state="disabled")
         self.desktop.save_btn.configure.assert_called_with(state="disabled")
+        self.desktop.open_btn.configure.assert_called_with(state="normal")
+        self.desktop.json_btn.configure.assert_called_with(state="normal")
         error.assert_called_once_with("Error", "JSON inválido")
 
     def test_open_json_clears_previous_table_and_uses_background_extraction(self):
         self.complete(self.sample_result())
         pending = Future()
         self.desktop.pool.submit.return_value = pending
-        with patch("extractor_sinavid.presentation.desktop.filedialog.askopenfilename", return_value="estructura.json"):
+        with patch("extractor_sinavid.presentation.desktop.filedialog.askopenfilename", return_value="estructura.json") as chooser:
             with patch("extractor_sinavid.presentation.desktop.build_extractor") as build:
-                self.desktop.open()
+                self.desktop.open_json()
                 # Running the submitted worker simulates the executor, not the Tk thread.
                 worker = self.desktop.pool.submit.call_args.args[0]
                 worker()
                 build.return_value.run.assert_called_once_with(Path("estructura.json"))
+        chooser.assert_called_once_with(title="Importar JSON de extracción",
+                                        filetypes=[("JSON de extracción", "*.json")])
         self.assertIsNone(self.desktop.result)
         self.assertIsNone(self.desktop.frame)
         self.desktop.csv_btn.configure.assert_called_with(state="disabled")
         self.desktop.save_btn.configure.assert_called_with(state="disabled")
         self.desktop.open_btn.configure.assert_called_with(state="disabled")
+        self.desktop.json_btn.configure.assert_called_with(state="disabled")
         self.desktop.root.after.assert_called()
+
+    def test_pdf_action_generates_visible_table_without_requesting_json(self):
+        future = Future()
+        self.desktop.pool.submit.return_value = future
+        with patch("extractor_sinavid.presentation.desktop.filedialog.askopenfilename", return_value="historial.pdf") as chooser:
+            with patch("extractor_sinavid.presentation.desktop.build_extractor") as build:
+                build.return_value.run.return_value = self.sample_result()
+                self.desktop.open()
+                self.desktop.open_btn.configure.assert_called_with(state="disabled")
+                self.desktop.json_btn.configure.assert_called_with(state="disabled")
+                worker = self.desktop.pool.submit.call_args.args[0]
+                future.set_result(worker())
+                self.desktop.poll(future)
+                build.return_value.run.assert_called_once_with(Path("historial.pdf"))
+        chooser.assert_called_once_with(title="Cargar PDF SINAVID", filetypes=[("PDF SINAVID", "*.pdf")])
+        self.desktop.table.insert.assert_called_once_with(
+            "", "end", values=("Institución de prueba", "01/01/2020", "A LA FECHA", "$1,234.56"),
+        )
+        self.desktop.tabs.select.assert_called_once_with(self.desktop.table_tab)
+        self.desktop.open_btn.configure.assert_called_with(state="normal")
+        self.desktop.json_btn.configure.assert_called_with(state="normal")
 
     def test_save_csv_exports_the_displayed_dataframe(self):
         self.complete(self.sample_result())
