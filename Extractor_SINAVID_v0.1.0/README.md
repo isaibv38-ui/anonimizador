@@ -222,3 +222,46 @@ La sección **Historial de Cotización FOVISSSTE** se excluye del resultado prin
 Se conserva un adaptador para documentos antiguos con etiquetas `Ramo:`/`Dependencia:`/`Institución:`, una `Pagaduría:` opcional y dos fechas en una línea, utilizado solamente si no se reconoció una tabla estructurada. Ese formato antiguo puede no aportar sueldo. Las filas con fechas inválidas, invertidas o sin institución reconocible producen advertencias; no se completan con valores inventados.
 
 La interpretación sigue siendo heurística y requiere revisar las advertencias cuando cambia el diseño del documento o el OCR contiene errores. Las páginas que combinan suficiente texto nativo con imágenes pueden necesitar `--ocr` explícito. Las pruebas sintéticas no sustituyen validar los documentos que se usarán en producción.
+
+
+## Detección de movimientos SINAVID (experimental)
+
+Después de cargar un PDF SINAVID o un JSON de extracción, la aplicación conserva
+la pestaña original **Historial de cotización** y agrega **Movimientos detectados**.
+Esta segunda tabla compara períodos consecutivos por fecha de inicio, sin modificar
+el historial ni fusionar registros, y permite **Exportar movimientos CSV**. El CSV
+nuevo incluye fecha del movimiento, instituciones/pagadurías, sueldos anteriores y
+actuales, variación porcentual, días sin cotización, banderas y motivos, páginas
+de origen y grupo laboral. No sobrescribe archivos existentes.
+
+La lógica reside en `src/extractor_sinavid/sinavid/movements.py`, separada del
+parser y de la tabla original. Sus reglas buscan:
+- Cortes de inicio en los días **1 y 16**; son patrones administrativos, no pruebas de cambio de puesto.
+- Períodos cortos de **hasta 3 días** seguidos por otro período continuo.
+- Continuidad, interrupción, superposición y registros duplicados.
+- Cambio de institución o pagaduría (los nombres ausentes se consideran desconocidos).
+- Cambios de sueldo y posible actualización anual cuando ocurre el corte del **31 de diciembre al 1 de enero**.
+- **Posible cambio de nivel** solamente como alerta cuando hay continuidad, misma
+  institución y pagaduría conocidas, un ajuste no anual y una variación absoluta
+  igual o superior al **15 %**. El umbral es configurable y exploratorio; no es
+  una estimación de probabilidad ni un criterio laboral oficial.
+
+Para programar el análisis sin abrir la interfaz:
+
+```python
+from decimal import Decimal
+from extractor_sinavid.sinavid.movements import (
+    MovementConfig, movements_to_frame, export_movements_csv,
+)
+
+# periods: lista de Period ya extraída por el parser SINAVID.
+frame = movements_to_frame(
+    periods, MovementConfig(unusual_salary_pct=Decimal("15"), short_period_days=3)
+)
+export_movements_csv(frame, "movimientos.csv")
+```
+
+**Importante:** no se confirma ningún puesto ni ascenso a partir de SINAVID.
+Los eventos son indicios que deben contrastarse con RUSP u otra constancia
+administrativa. Los documentos usados para el análisis no se incorporan al
+repositorio. Hay pruebas sintéticas en `tests/test_sinavid_movements.py`.
