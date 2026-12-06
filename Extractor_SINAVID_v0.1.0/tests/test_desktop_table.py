@@ -138,5 +138,52 @@ class DesktopTableTest(unittest.TestCase):
         self.assertIn("Tabla CSV exportada:", self.desktop.status.set.call_args.args[0])
 
 
+    def test_movements_are_rendered_in_separate_tab_and_exported(self):
+        self.desktop.moves_table = Mock()
+        self.desktop.moves_csv_btn = Mock()
+        self.desktop.moves_table.get_children.return_value = ()
+        first = Period(
+            "Institución de prueba", date(2020, 1, 1), date(2020, 10, 31),
+            1, "Primera fila", Decimal("100.00"), payroll_unit="Pagaduría de prueba",
+        )
+        second = Period(
+            "Institución de prueba", date(2020, 11, 1), None,
+            2, "Segunda fila", Decimal("160.00"), payroll_unit="Pagaduría de prueba",
+        )
+        self.complete(Result([Page(1, "P1"), Page(2, "P2")], [first, second], []))
+        self.assertEqual(len(self.desktop.frame), 2)
+        self.assertEqual(len(self.desktop.movements_frame), 1)
+        self.desktop.moves_table.insert.assert_called_once()
+        inserted = self.desktop.moves_table.insert.call_args.kwargs["values"]
+        self.assertEqual(inserted[0], "01/11/2020")
+        self.assertIn("POSIBLE_CAMBIO_NIVEL", inserted[1])
+        self.assertEqual(inserted[2], "+60.00%")
+        self.assertEqual(inserted[4], "Revisar")
+        self.desktop.moves_csv_btn.configure.assert_called_with(state="normal")
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder) / "movimientos.csv"
+            with patch("extractor_sinavid.presentation.desktop.filedialog.asksaveasfilename",
+                       return_value=str(output)):
+                self.desktop.save_movements()
+            with output.open(encoding="utf-8-sig", newline="") as stream:
+                exported = list(csv.DictReader(stream))
+            self.assertEqual(len(exported), 1)
+            self.assertEqual(exported[0]["tipo_evento"].split(", ")[-1], "POSIBLE_CAMBIO_NIVEL")
+            self.assertEqual(exported[0]["fecha_movimiento"], "2020-11-01")
+
+    def test_empty_movements_disable_export_without_changing_history(self):
+        self.desktop.moves_table = Mock()
+        self.desktop.moves_csv_btn = Mock()
+        self.desktop.moves_table.get_children.return_value = ()
+        self.complete(self.sample_result())
+        self.assertEqual(len(self.desktop.frame), 1)
+        self.assertTrue(self.desktop.movements_frame.empty)
+        self.desktop.moves_csv_btn.configure.assert_called_with(state="disabled")
+        self.desktop.moves_table.insert.assert_not_called()
+        with patch("extractor_sinavid.presentation.desktop.filedialog.asksaveasfilename") as dialog:
+            self.desktop.save_movements()
+        dialog.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
