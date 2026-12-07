@@ -325,35 +325,37 @@ python -m unittest discover -s tests -p "test_sinavid_positions.py" -v
 python -m unittest discover -s tests -p "test_desktop_positions.py" -v
 ```
 
-## Módulo RUSP
+## Módulo RUSP (motor original de Python)
 
-En la pestaña **RUSP**, seleccione un CSV o archivo Excel (primera hoja con los
-encabezados en la primera fila), correspondiente a una sola persona. Actualice
-las dependencias mediante python -m pip install -e . antes de importar Excel.
-No se procesan PDF de RUSP en este módulo ni se modifica el análisis SINAVID.
+La pestaña **RUSP** carga CSV, XLSX y XLS (primera hoja, un expediente por archivo).
+Se restauró el motor de la primera versión Python, recuperado de
+Extractor_RUSP_Python_v0.2.0.zip: rusp/rusp.py, formatting.py y models.py.
+Las funciones rusp_record, fortnight_boundary, parse_rusp, inactivity y
+rusp_output conservan el código original. trajectory.py es un adaptador para
+la interfaz y para conservar las columnas y movimientos adicionales.
 
-- La quincena 1 comprende los días 1 a 15; la 2, del 16 al último día real del
-  mes. Se restan exactamente 15 días naturales a ambos extremos, conservando
-  aparte primer_reporte y ultimo_reporte. No equivale siempre a la quincena anterior.
-- Se agrupan quincenas consecutivas con el mismo ramo, UR, institución, UR reportada,
-  puesto y nivel. Una interrupción o cambio de clave crea otro tramo; los puestos
-  concurrentes se conservan. No se confirma vigencia o baja con estos datos.
-- La trayectoria conserva institucion, id_ur_reportada, ur_reportada, nombre_puesto,
+- El motor original resta 15 días naturales a las fechas de cada quincena y
+  luego ajusta sus extremos al inicio o cierre de quincena correspondiente.
+- Agrupa por persona, institución y nombre del puesto, no por nivel, unidad
+  responsable ni fecha de alta. Los cambios de esos campos quedan registrados
+  en movimientos administrativos; no modifican la agrupación original.
+- La columna sueldo corresponde al total representativo original
+  (sueldo base tabular más compensación garantizada). El sueldo_base_tab y
+  compensacion_garantizada de la última quincena se muestran por separado.
+  sueldo_inicio es el total informado en la primera quincena.
+  Si no hay información salarial, sueldo se deja vacío en el adaptador.
+- Se conservan institucion, id_ur_reportada, ur_reportada, nombre_puesto,
   nivel_tab_pagado, fecha_ingreso_apf, fecha_ingreso_institucion y
-  fecha_alta_ultimo_puesto, además de sueldo. Las fechas declaradas corresponden
-  a la última quincena del tramo; alta_declarada_inicial conserva la primera alta.
-- sueldo representa el sueldo básico/tabular de la última quincena; sueldo_inicio
-  el de la primera. Se aceptan, por orden de preferencia, sueldo_base_tab,
-  sueldobasetab, sueldo_base, sueldo_basico y sueldo; no se suma compensación
-  garantizada. Un importe ausente queda vacío. Los valores distintos de una misma
-  quincena se conservan separados por punto y coma y se marcan como conflicto.
-- Las modificaciones de fecha declarada y sueldo no separan por sí solas un puesto
-  continuo. Se registran en Movimientos administrativos, con el período de reporte
-  y valores anterior y nuevo.
-- Intervalos sin reporte muestra huecos globales entre quincenas observadas; la
-  ausencia de reporte no acredita desempleo. Cada tabla tiene exportación CSV.
-- La salida se estima por cobertura quincenal; las fechas declaradas no extienden
-  automáticamente el período observado.
+  fecha_alta_ultimo_puesto, además de ramo, UR y fechas de reporte. Los datos
+  declarados son los de la última quincena del tramo; se registra también
+  alta_declarada_inicial y el historial de cambios.
+- El motor puede consolidar quincenas no consecutivas o inferir términos;
+  se muestran intervalos sin reporte y avisos de huecos dentro del tramo.
+  La leyenda original «A la fecha» del último puesto es una suposición, no
+  confirmación de vigencia. La última quincena reportada se conserva aparte.
+- El motor conserva el orden de entrada y sus reglas originales de
+  consolidación. Use exportaciones ordenadas cronológicamente.
+- No se modifica el módulo SINAVID. No incluye cruce automático entre fuentes.
 
 Pruebas sintéticas desde la carpeta del proyecto:
     python -m unittest discover -s tests -p "test_rusp_trajectory.py" -v

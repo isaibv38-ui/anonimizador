@@ -1,32 +1,32 @@
-"""Reconstruct employment episodes from single-person RUSP fortnightly reports."""
+"""Compatibility adapter for the original RUSP engine (Python v0.2.0).
+
+Dates, position grouping and representative salary are produced by the original
+rusp.py. Additional fields and report gaps are evidence, not new grouping rules.
+"""
 from __future__ import annotations
 
 import csv
-import re
-import unicodedata
-from calendar import monthrange
 from collections import defaultdict
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from decimal import Decimal
+from itertools import groupby, pairwise
 from pathlib import Path
 
 import pandas as pd
 
+from . import rusp as original
+from .formatting import amount, normalized
+from .models import CURRENT
 
-KEY_FIELDS = (
-    "id_ramo", "id_ur", "institucion", "id_ur_reportada", "ur_reportada",
-    "nombre_puesto", "nivel_tab_pagado",
-)
+
+KEY_FIELDS = ("id_ramo", "id_ur", "institucion", "id_ur_reportada", "ur_reportada",
+              "nombre_puesto", "nivel_tab_pagado")
 DATE_FIELDS = ("fecha_ingreso_apf", "fecha_ingreso_institucion", "fecha_alta_ultimo_puesto")
-SALARY_FIELDS = ("sueldo_base_tab", "sueldobasetab", "sueldo_base", "sueldo_basico", "sueldo")
-REQUIRED = ("anio", "mes", "quincena", *KEY_FIELDS)
 TRAJECTORY_COLUMNS = (
-    "id", *KEY_FIELDS, *DATE_FIELDS, "sueldo",
+    "id", *KEY_FIELDS, *DATE_FIELDS, "sueldo", "sueldo_base_tab", "compensacion_garantizada",
     "fecha_inicio", "fecha_termino", "primer_reporte", "ultimo_reporte",
-    "alta_declarada_inicial", "sueldo_inicio",
-    "quincenas", "registros", "estado", "observaciones",
+    "alta_declarada_inicial", "sueldo_inicio", "quincenas", "registros", "estado", "observaciones",
 )
 EVENT_COLUMNS = ("id_trayectoria", "periodo_reporte", "campo", "valor_anterior", "valor_nuevo", "tipo_evento")
 GAP_COLUMNS = ("inicio_sin_reporte", "termino_sin_reporte", "inicio_estimado", "termino_estimado", "quincenas", "dias")
@@ -40,226 +40,229 @@ class RuspAnalysis:
     gaps: pd.DataFrame
 
 
-def _text(value) -> str:
+def _text(value):
     return "" if value is None or pd.isna(value) else " ".join(str(value).split())
 
 
-def _norm(value) -> str:
-    return "".join(c for c in unicodedata.normalize("NFKD", _text(value).casefold())
-                   if not unicodedata.combining(c))
+def _header(value):
+    return normalized(_text(value)).replace(" ", "_")
 
 
-def _header(value) -> str:
-    return _norm(value).replace(" ", "_")
+def _code(value):
+    s = _text(value)
+    return s[:-2] if s.endswith(".0") and s[:-2].isdigit() else s
 
 
-def _code(value) -> str:
-    text = _text(value)
-    return text[:-2] if text.endswith(".0") and text[:-2].isdigit() else text
-
-
-def _integer(value, name) -> int:
-    text = _code(value)
-    if not text.isdigit():
-        raise ValueError(f"{name} debe ser un entero.")
-    return int(text)
-
-
-def _date(value) -> date | None:
+def _declared_date(value):
     if not _text(value):
-        return None
+        return ""
     if isinstance(value, datetime):
-        return value.date()
+        return value.date().isoformat()
     if isinstance(value, date):
-        return value
-    for pattern in ("%d/%m/%Y", "%Y-%m-%d", "%Y-%m-%d %H:%M:%S"):
+        return value.isoformat()
+    for fmt in ("%d/%m/%Y", "%Y-%m-%d", "%Y-%m-%d %H:%M:%S"):
         try:
-            return datetime.strptime(_text(value), pattern).date()
+            return datetime.strptime(_text(value), fmt).date().isoformat()
         except ValueError:
             pass
-    raise ValueError("Fecha declarada inválida; use DD/MM/AAAA o AAAA-MM-DD.")
+    return _text(value)  # Preserve an unparseable declared value for review.
 
 
-def _salary(raw) -> Decimal | None:
-    """Prefer the explicit basic/tabular salary; missing values stay missing."""
-    for field in SALARY_FIELDS:
-        text = _text(raw.get(field))
-        if not text:
-            continue
-        text = text.removeprefix("$").strip()
-        if not re.fullmatch(r"(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]+)?", text):
-            raise ValueError("Sueldo básico inválido; use un número no negativo.")
-        return Decimal(text.replace(",", ""))
-    return None
+def _money(value):
+    number = amount(value)
+    return "" if number is None or not number.is_finite() else format(number, ".2f")
 
 
-def _salary_values(rows):
-    return tuple(sorted({r["sueldo"] for r in rows if r["sueldo"] is not None}))
+def _report_index(record):
+    report = record.start + 15 * DAY
+    return report.year * 24 + (report.month - 1) * 2 + (report.day == 16)
 
 
-def _salary_text(values):
-    return "; ".join(format(v, f".{max(2, -v.as_tuple().exponent)}f") for v in values)
-
-
-def fortnight_bounds(year: int, month: int, fortnight: int, offset_days: int = 15) -> tuple[date, date]:
-    """Q1: 1-15; Q2: 16-month end. Original RUSP rule shifts both by -15 days."""
-    if not 1900 <= year <= 9998 or not 1 <= month <= 12 or fortnight not in (1, 2):
-        raise ValueError("Año, mes o quincena fuera de rango.")
-    if type(offset_days) is not int or not 0 <= offset_days <= 31:
-        raise ValueError("El desfase debe ser un entero entre 0 y 31 días.")
-    start = date(year, month, 1 if fortnight == 1 else 16)
-    end = date(year, month, 15 if fortnight == 1 else monthrange(year, month)[1])
-    shift = timedelta(days=offset_days)
-    return start - shift, end - shift
-
-
-def _index(year, month, fortnight):
-    return year * 24 + (month - 1) * 2 + fortnight - 1
-
-
-def _bounds(index, offset):
+def _report_bounds(index):
+    from calendar import monthrange
     year, remainder = divmod(index, 24)
     month, q = divmod(remainder, 2)
-    return fortnight_bounds(year, month + 1, q + 1, offset)
+    month += 1
+    return date(year, month, 1 if q == 0 else 16), date(year, month, 15 if q == 0 else monthrange(year, month)[1])
 
 
-def _date_values(rows, field):
-    return tuple(sorted({r[field] for r in rows if r[field] is not None}))
+def _join(rows, field):
+    return "; ".join(sorted({r[field] for r in rows if r[field] != ""}))
 
 
-def _dates_text(values):
-    return "; ".join(v.isoformat() for v in values)
+def _sum_salary_rows(rows):
+    values = {format(r["record"].salary, ".2f") for r in rows if r["sueldo_base_tab"] or r["compensacion_garantizada"]}
+    return "; ".join(sorted(values))
 
 
-def _unique_person(frame):
-    for field in ("rfc", "curp"):
-        if field in frame:
-            values = {_norm(v) for v in frame[field] if _text(v)}
-            if len(values) > 1:
-                raise ValueError("El archivo contiene más de una persona; filtre un solo expediente RUSP.")
+def _prepare(rows):
+    rows = [tuple("" if v is None or pd.isna(v) else v for v in row) for row in rows]
+    if not rows:
+        raise ValueError("La primera hoja del Excel está vacía.")
+    # Use the legacy header detector (first 50 rows). Salary/compensation may be
+    # absent in a metadata-only export: supply empty columns, not invented money.
+    candidates = [original.column_indexes(row) for row in rows[:50]]
+    idx = max(range(len(candidates)), key=lambda i: sum(candidates[i][f] is not None for f in original.REQUIRED))
+    header = list(rows[idx])
+    if candidates[idx]["salary"] is None and "sueldo_basico" in [_header(h) for h in header]:
+        header[[_header(h) for h in header].index("sueldo_basico")] = "sueldo_base_tab"
+    columns = original.column_indexes(header)
+    body = [list(row[:len(header)]) + [""] * max(0, len(header) - len(row)) for row in rows[idx + 1:] if any(_text(v) for v in row)]
+    for field in ("salary", "compensation"):
+        if columns[field] is None:
+            header.append(original.RUSP_COLUMNS[field][0])
+            for row in body:
+                row.append("")
+    columns = original.column_indexes(header)
+    metadata = {_header(h): i for i, h in enumerate(header) if _header(h)}
+    if len(metadata) != sum(bool(_header(h)) for h in header):
+        raise ValueError("El archivo contiene encabezados duplicados.")
+    return header, body, columns, metadata
+
+
+def _source_records(body, columns, metadata):
+    evidence = []
+    for values in body:
+        record = original.rusp_record(values, columns)
+        if record is None:
+            continue  # parse_rusp counts omissions, as in the original.
+        def field(key):
+            i = metadata.get(key)
+            return values[i] if i is not None else ""
+        def original_field(key):
+            i = columns.get(key)
+            return values[i] if i is not None else ""
+        item = {k: _text(field(k)) for k in KEY_FIELDS}
+        item.update(institucion=record.institution, nombre_puesto=record.position, ur_reportada=record.unit)
+        for key in ("id_ramo", "id_ur", "id_ur_reportada", "nivel_tab_pagado"):
+            item[key] = _code(field(key))
+        if item["id_ramo"].isdigit():
+            item["id_ramo"] = item["id_ramo"].zfill(2)
+        item.update({k: _declared_date(field(k)) for k in DATE_FIELDS})
+        item.update(record=record, report=_report_index(record),
+                    sueldo_base_tab=_money(original_field("salary")),
+                    compensacion_garantizada=_money(original_field("compensation")))
+        evidence.append(item)
+    return evidence
+
+
+def _trace_groups(periods, evidence):
+    """Mirror only the membership/order of the two legacy groupby passes.
+
+    No dates, salaries or official output rows are recalculated here.
+    """
+    blocks = [list(group) for _, group in groupby(evidence, key=lambda r: (r["record"].person, r["record"].employment))]
+    by_person = defaultdict(list)
+    for period, block in zip(periods, blocks, strict=True):
+        by_person[period.person].append((period, block))
+    traced = []
+    for items in by_person.values():
+        ascending = sum(a[0].start < b[0].start for a, b in pairwise(items))
+        descending = sum(a[0].start > b[0].start for a, b in pairwise(items))
+        groups = []
+        for _, group in groupby(sorted(items, key=lambda x: x[0].start), key=lambda x: x[0].employment):
+            groups.append([r for _, block in group for r in block])
+        traced.extend(groups if ascending > descending else reversed(groups))
+    return traced
+
+
+def _gap_rows(indices):
+    result = []
+    for a, b in pairwise(sorted(indices)):
+        if b == a + 1:
+            continue
+        start, _ = _report_bounds(a + 1)
+        _, end = _report_bounds(b - 1)
+        result.append((start, end, original.fortnight_boundary(start - 15 * DAY),
+                       original.fortnight_boundary(end - 15 * DAY, closing=True), b - a - 1, (end - start).days + 1))
+    return result
+
+
+def analyze_rusp_rows(rows) -> RuspAnalysis:
+    header, body, columns, metadata = _prepare(rows)
+    periods, invalid = original.parse_rusp([header, *body])
+    evidence = _source_records(body, columns, metadata)
+    if len({r["record"].person for r in evidence}) > 1:
+        raise ValueError("El archivo contiene más de una identidad; seleccione un solo expediente RUSP.")
+    official = original.rusp_output(periods)
+    traced = _trace_groups(periods, evidence)
+    observed = {r["report"] for r in evidence}
+    trajectory, events = [], []
+    for identifier, (row, members) in enumerate(zip(official, traced, strict=True), 1):
+        by_report = defaultdict(list)
+        for member in members:
+            by_report[member["report"]].append(member)
+        indices = sorted(by_report)
+        first, last = indices[0], indices[-1]
+        first_rows, last_rows = by_report[first], by_report[last]
+        notes = [row.notes] if row.notes else []
+        if invalid:
+            notes.append(f"Filas omitidas por el lector original: {invalid}")
+        if len(members) > len(indices):
+            notes.append("MULTIPLES_REGISTROS_EN_QUINCENA")
+        if len(indices) != last - first + 1:
+            notes.append("HUECOS_EN_TRAMO_ORIGINAL_REVISAR")
+        if not any(m["sueldo_base_tab"] or m["compensacion_garantizada"] for m in members):
+            notes.append("SUELDO_NO_INFORMADO")
+        for key in (*KEY_FIELDS, *DATE_FIELDS, "sueldo_base_tab", "compensacion_garantizada"):
+            previous = None
+            for i in indices:
+                items = by_report[i]
+                current = _join(items, key)
+                unique = {m[key] for m in items if m[key]}
+                if len(unique) > 1:
+                    events.append((identifier, _report_bounds(i)[0], key, "", current, "VALORES_CONFLICTIVOS_EN_QUINCENA"))
+                if previous is not None and current != previous:
+                    kind = "ACTUALIZACION_FECHA_DECLARADA" if key in DATE_FIELDS else "CAMBIO_DATO_ORIGINAL"
+                    if key in ("sueldo_base_tab", "compensacion_garantizada"):
+                        kind = "ACTUALIZACION_SUELDO"
+                    events.append((identifier, _report_bounds(i)[0], key, previous, current, kind))
+                    notes.append(f"CAMBIO_{key.upper()}_CONSERVADO")
+                previous = current
+        if row.end == CURRENT:
+            state = "VIGENCIA_SUPUESTA_POR_MODULO_ORIGINAL_NO_CONFIRMADA"
+        else:
+            state = "TERMINO_ESTIMADO_MODULO_ORIGINAL"
+        salary = format(row.salary, ".2f") if "SUELDO_NO_INFORMADO" not in notes else ""
+        # Display the last reported metadata, not the representative salary row.
+        values = [_join(last_rows, k) for k in KEY_FIELDS]
+        values[2], values[5] = row.employer, row.position
+        trajectory.append((identifier, *values, *(_join(last_rows, k) for k in DATE_FIELDS),
+                           salary, _join(last_rows, "sueldo_base_tab"), _join(last_rows, "compensacion_garantizada"),
+                           row.start, row.end, _report_bounds(first)[0], _report_bounds(last)[1],
+                           _join(first_rows, DATE_FIELDS[2]), _sum_salary_rows(first_rows),
+                           len(indices), len(members), state, "; ".join(dict.fromkeys(notes))))
+    return RuspAnalysis(pd.DataFrame(trajectory, columns=TRAJECTORY_COLUMNS, dtype=object),
+                        pd.DataFrame(events, columns=EVENT_COLUMNS, dtype=object),
+                        pd.DataFrame(_gap_rows(observed), columns=GAP_COLUMNS, dtype=object))
 
 
 def analyze_rusp(frame: pd.DataFrame, *, offset_days: int = 15) -> RuspAnalysis:
-    """Group identical employment keys in consecutive reporting fortnights.
-
-    Only reporting evidence defines estimated dates. Declared dates are separate;
-    a changed last-position date alone never splits a continuous employment.
-    Parallel keys are retained. One input file must represent a single person.
-    """
-    fortnight_bounds(2000, 1, 1, offset_days)
-    source = frame.copy()
-    source.columns = [_header(c) for c in source.columns]
-    if source.columns.duplicated().any():
-        raise ValueError("El archivo contiene encabezados duplicados.")
-    missing = set(REQUIRED) - set(source.columns)
-    if missing:
-        raise ValueError("Faltan columnas RUSP: " + ", ".join(sorted(missing)))
-    _unique_person(source)
-    groups = defaultdict(lambda: defaultdict(list))
-    observed = set()
-    for row_number, raw in enumerate(source.to_dict("records"), 2):
-        if not any(_text(v) for v in raw.values()):
-            continue
-        try:
-            year, month, q = (_integer(raw[k], k) for k in REQUIRED[:3])
-            fortnight_bounds(year, month, q, offset_days)
-            row = {k: _text(raw[k]) for k in KEY_FIELDS}
-            for k in ("id_ramo", "id_ur", "id_ur_reportada", "nivel_tab_pagado"):
-                row[k] = _code(raw[k])
-            if row["id_ramo"].isdigit():
-                row["id_ramo"] = row["id_ramo"].zfill(2)
-            if not all(row[k] for k in ("institucion", "nombre_puesto", "nivel_tab_pagado")):
-                raise ValueError("Institución, puesto y nivel son obligatorios.")
-            row.update({k: _date(raw.get(k)) for k in DATE_FIELDS})
-            row["sueldo"] = _salary(raw)
-        except ValueError as exc:
-            raise ValueError(f"Fila {row_number}: {exc}") from exc
-        index = _index(year, month, q)
-        key = tuple(_norm(row[k]) for k in KEY_FIELDS)
-        groups[key][index].append(row)
-        observed.add(index)
-
-    episodes = []
-    for key, by_period in groups.items():
-        run = []
-        for index in sorted(by_period):
-            if run and index != run[-1] + 1:
-                episodes.append((key, run, by_period))
-                run = []
-            run.append(index)
-        if run:
-            episodes.append((key, run, by_period))
-    episodes.sort(key=lambda e: (e[0][2], e[0][:2], e[1][0], e[0]))
-    trajectory, events = [], []
-    latest = max(observed, default=None)
-    for number, (_, run, by_period) in enumerate(episodes, 1):
-        first, last = run[0], run[-1]
-        first_rows, last_rows = by_period[first], by_period[last]
-        all_rows = [row for i in run for row in by_period[i]]
-        notes = []
-        previous = {}
-        for i in run:
-            for field in DATE_FIELDS:
-                current = _date_values(by_period[i], field)
-                if len(current) > 1:
-                    events.append((number, _bounds(i, 0)[0], field, "", _dates_text(current), "VALORES_CONFLICTIVOS_EN_QUINCENA"))
-                    notes.append("FECHAS_DECLARADAS_CONFLICTIVAS")
-                if field in previous and previous[field] != current:
-                    events.append((number, _bounds(i, 0)[0], field, _dates_text(previous[field]), _dates_text(current), "ACTUALIZACION_FECHA_DECLARADA"))
-                    notes.append("FECHA_DECLARADA_MODIFICADA")
-                previous[field] = current
-            salary = _salary_values(by_period[i])
-            if len(salary) > 1:
-                events.append((number, _bounds(i, 0)[0], "sueldo", "", _salary_text(salary), "SUELDOS_CONFLICTIVOS_EN_QUINCENA"))
-                notes.append("SUELDOS_CONFLICTIVOS_EN_QUINCENA")
-            if "sueldo" in previous and previous["sueldo"] != salary:
-                events.append((number, _bounds(i, 0)[0], "sueldo", _salary_text(previous["sueldo"]), _salary_text(salary), "ACTUALIZACION_SUELDO"))
-                notes.append("SUELDO_MODIFICADO")
-            previous["sueldo"] = salary
-        if not any(r["sueldo"] is not None for r in all_rows):
-            notes.append("SUELDO_NO_INFORMADO")
-        if len(all_rows) > len(run):
-            notes.append("MULTIPLES_REGISTROS_EN_QUINCENA")
-        if not all(first_rows[0][k] for k in ("id_ramo", "id_ur", "id_ur_reportada")):
-            notes.append("IDENTIFICADOR_INSTITUCIONAL_INCOMPLETO")
-        trajectory.append((number, *(last_rows[0][k] for k in KEY_FIELDS),
-                           *(_dates_text(_date_values(last_rows, k)) for k in DATE_FIELDS),
-                           _salary_text(_salary_values(last_rows)),
-                           _bounds(first, offset_days)[0], _bounds(last, offset_days)[1],
-                           _bounds(first, 0)[0], _bounds(last, 0)[1],
-                           _dates_text(_date_values(first_rows, DATE_FIELDS[2])),
-                           _salary_text(_salary_values(first_rows)),
-                           len(run), len(all_rows),
-                           "ULTIMO_REPORTADO_VIGENCIA_NO_CONFIRMADA" if last == latest else "TERMINO_NO_CONFIRMADO",
-                           "; ".join(sorted(set(notes)))))
-    gaps = []
-    ordered = sorted(observed)
-    for previous, current in zip(ordered, ordered[1:]):
-        if current > previous + 1:
-            first, last = previous + 1, current - 1
-            start, end = _bounds(first, 0)[0], _bounds(last, 0)[1]
-            gaps.append((start, end, _bounds(first, offset_days)[0], _bounds(last, offset_days)[1],
-                         current - previous - 1, (end - start).days + 1))
-    return RuspAnalysis(pd.DataFrame(trajectory, columns=TRAJECTORY_COLUMNS, dtype=object),
-                        pd.DataFrame(events, columns=EVENT_COLUMNS, dtype=object),
-                        pd.DataFrame(gaps, columns=GAP_COLUMNS, dtype=object))
+    if offset_days != 15:
+        raise ValueError("El módulo original utiliza un desfase fijo de 15 días.")
+    return analyze_rusp_rows([tuple(frame.columns), *frame.itertuples(index=False, name=None)])
 
 
 def load_rusp(path: Path, *, offset_days: int = 15) -> RuspAnalysis:
-    """Load tabular RUSP; no guessing dates or extracting a PDF."""
+    if offset_days != 15:
+        raise ValueError("El módulo original utiliza un desfase fijo de 15 días.")
     path = Path(path)
-    suffix = path.suffix.lower()
-    if suffix == ".csv":
-        frame = pd.read_csv(path, dtype=str, keep_default_na=False, encoding="utf-8-sig", sep=None, engine="python")
-    elif suffix in (".xlsx", ".xls"):
-        frame = pd.read_excel(path, dtype=object, keep_default_na=False, sheet_name=0)
-    else:
-        raise ValueError("Seleccione un archivo CSV, XLSX o XLS de RUSP.")
-    return analyze_rusp(frame, offset_days=offset_days)
+    if path.suffix.lower() == ".csv":
+        with path.open(encoding="utf-8-sig", newline="") as stream:
+            sample = stream.read(16384)
+            stream.seek(0)
+            try:
+                dialect = csv.Sniffer().sniff(sample, delimiters=",;\t")
+            except csv.Error:
+                dialect = csv.excel
+            return analyze_rusp_rows(list(csv.reader(stream, dialect)))
+    if path.suffix.lower() in (".xlsx", ".xls"):
+        frame = pd.read_excel(path, dtype=object, keep_default_na=False, sheet_name=0, header=None)
+        return analyze_rusp_rows(frame.itertuples(index=False, name=None))
+    raise ValueError("Seleccione un archivo CSV, XLSX o XLS de RUSP.")
 
 
 def export_rusp_csv(frame: pd.DataFrame, path: Path) -> None:
-    """UTF-8 BOM CSV without replacing existing files."""
     if tuple(frame.columns) not in (TRAJECTORY_COLUMNS, EVENT_COLUMNS, GAP_COLUMNS):
         raise ValueError("Esquema de tabla RUSP no válido.")
     path = Path(path)
