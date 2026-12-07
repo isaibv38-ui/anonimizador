@@ -1,11 +1,10 @@
-"""Desktop display of the original eight-column RUSP output."""
+"""Desktop display of the original RUSP output and closing metadata."""
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 from ..rusp.formatting import cells
-from ..rusp.models import HEADERS
-from ..rusp.trajectory import export_rusp_csv, load_rusp
+from ..rusp.trajectory import OUTPUT_HEADERS, export_rusp_csv, load_rusp
 
 
 class RuspTab:
@@ -24,9 +23,9 @@ class RuspTab:
         ttk.Label(self.frame, textvariable=self.status, padding=8).pack(fill="x")
         body = ttk.Frame(self.frame)
         body.pack(fill="both", expand=True, padx=8, pady=6)
-        columns = tuple(f"c{i}" for i in range(len(HEADERS)))
+        columns = tuple(f"c{i}" for i in range(len(OUTPUT_HEADERS)))
         self.table = ttk.Treeview(body, columns=columns, show="headings")
-        for key, label, width in zip(columns, HEADERS, (90, 240, 280, 110, 110, 120, 90, 440)):
+        for key, label, width in zip(columns, OUTPUT_HEADERS, (90, 240, 280, 110, 110, 120, 90, 440, 240, 130, 160, 200, 200)):
             self.table.heading(key, text=label)
             self.table.column(key, width=width, stretch=False, anchor="e" if label == "Sueldo" else "w")
         vertical = ttk.Scrollbar(body, orient="vertical", command=self.table.yview)
