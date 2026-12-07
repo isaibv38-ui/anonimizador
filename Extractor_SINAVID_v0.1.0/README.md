@@ -332,9 +332,18 @@ expediente por archivo). Utiliza el motor original de Python, recuperado de
 Extractor_RUSP_Python_v0.2.0.zip: rusp/rusp.py, formatting.py y models.py.
 trajectory.py únicamente conecta la lectura y exportación con el motor.
 
-La tabla y su exportación CSV contienen exclusivamente las ocho columnas
-originales: Sector, Emp-Inst, Puesto, F-Ini, F-Fin, Sueldo, Fuente(s) y
-Observaciones. No se incluyen columnas ni tablas de análisis adicionales.
+La tabla y su exportación CSV conservan las ocho columnas originales:
+Sector, Emp-Inst, Puesto, F-Ini, F-Fin, Sueldo, Fuente(s) y Observaciones.
+Se añaden únicamente ur_reportada, nivel_tab_pagado, fecha_ingreso_apf,
+fecha_ingreso_institucion y fecha_alta_ultimo_puesto, al final de la tabla.
+
+Los cinco valores proceden de la misma fila de origen correspondiente al
+F-Fin ajustado del tramo. Si F-Fin es inferido y no tiene una fila exacta,
+se utiliza la última quincena del mismo tramo que termina antes o en F-Fin;
+si no existe, se dejan en blanco. Para «A la fecha» se usa la última quincena
+reportada del mismo tramo. Si hay varios registros en esa quincena, se toma
+el primero encontrado. Los datos faltantes quedan vacíos. No se modifica
+el sueldo representativo ni ninguna de las ocho columnas originales.
 
 - Se conservan las reglas de fechas y quincenas, agrupación por persona,
   institución y puesto, sueldo representativo (base más compensación)
