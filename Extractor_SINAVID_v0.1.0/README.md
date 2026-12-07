@@ -327,35 +327,25 @@ python -m unittest discover -s tests -p "test_desktop_positions.py" -v
 
 ## Módulo RUSP (motor original de Python)
 
-La pestaña **RUSP** carga CSV, XLSX y XLS (primera hoja, un expediente por archivo).
-Se restauró el motor de la primera versión Python, recuperado de
+La pestaña **RUSP** carga CSV, XLSX y XLS (primera hoja; se recomienda un
+expediente por archivo). Utiliza el motor original de Python, recuperado de
 Extractor_RUSP_Python_v0.2.0.zip: rusp/rusp.py, formatting.py y models.py.
-Las funciones rusp_record, fortnight_boundary, parse_rusp, inactivity y
-rusp_output conservan el código original. trajectory.py es un adaptador para
-la interfaz y para conservar las columnas y movimientos adicionales.
+trajectory.py únicamente conecta la lectura y exportación con el motor.
 
-- El motor original resta 15 días naturales a las fechas de cada quincena y
-  luego ajusta sus extremos al inicio o cierre de quincena correspondiente.
-- Agrupa por persona, institución y nombre del puesto, no por nivel, unidad
-  responsable ni fecha de alta. Los cambios de esos campos quedan registrados
-  en movimientos administrativos; no modifican la agrupación original.
-- La columna sueldo corresponde al total representativo original
-  (sueldo base tabular más compensación garantizada). El sueldo_base_tab y
-  compensacion_garantizada de la última quincena se muestran por separado.
-  sueldo_inicio es el total informado en la primera quincena.
-  Si no hay información salarial, sueldo se deja vacío en el adaptador.
-- Se conservan institucion, id_ur_reportada, ur_reportada, nombre_puesto,
-  nivel_tab_pagado, fecha_ingreso_apf, fecha_ingreso_institucion y
-  fecha_alta_ultimo_puesto, además de ramo, UR y fechas de reporte. Los datos
-  declarados son los de la última quincena del tramo; se registra también
-  alta_declarada_inicial y el historial de cambios.
-- El motor puede consolidar quincenas no consecutivas o inferir términos;
-  se muestran intervalos sin reporte y avisos de huecos dentro del tramo.
-  La leyenda original «A la fecha» del último puesto es una suposición, no
-  confirmación de vigencia. La última quincena reportada se conserva aparte.
-- El motor conserva el orden de entrada y sus reglas originales de
-  consolidación. Use exportaciones ordenadas cronológicamente.
-- No se modifica el módulo SINAVID. No incluye cruce automático entre fuentes.
+La tabla y su exportación CSV contienen exclusivamente las ocho columnas
+originales: Sector, Emp-Inst, Puesto, F-Ini, F-Fin, Sueldo, Fuente(s) y
+Observaciones. No se incluyen columnas ni tablas de análisis adicionales.
+
+- Se conservan las reglas de fechas y quincenas, agrupación por persona,
+  institución y puesto, sueldo representativo (base más compensación)
+  e inactividad del motor original.
+- Se requieren los encabezados originales de institución, puesto, sueldo base,
+  compensación garantizada, año, mes y quincena (o sus alias originales).
+- El motor conserva sus reglas originales de consolidación, incluida la
+  posibilidad de agrupar quincenas discontinuas e inferir fechas de término.
+  «A la fecha» no confirma vigencia laboral. Use exportaciones ordenadas
+  cronológicamente.
+- No se modifica SINAVID ni se realiza un cruce automático entre fuentes.
 
 Pruebas sintéticas desde la carpeta del proyecto:
     python -m unittest discover -s tests -p "test_rusp_trajectory.py" -v
