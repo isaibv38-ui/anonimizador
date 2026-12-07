@@ -265,3 +265,62 @@ export_movements_csv(frame, "movimientos.csv")
 Los eventos son indicios que deben contrastarse con RUSP u otra constancia
 administrativa. Los documentos usados para el análisis no se incorporan al
 repositorio. Hay pruebas sintéticas en `tests/test_sinavid_movements.py`.
+
+
+## Reconstrucción de posibles puestos e intervalos sin cotización
+
+Después de cargar un PDF o JSON, la pestaña **Posibles puestos** muestra períodos
+consolidados por institución y pagaduría, con fecha de inicio y término, motivo de
+separación, sueldo inicial y final, variación porcentual al inicio, cantidad de
+registros de origen, páginas y observaciones. La pestaña **Intervalos sin cotización**
+distingue huecos de una pagaduría de huecos globales (sin cobertura de ninguna
+institución del historial). Ambas tienen exportación CSV independiente. La tabla
+original de cotización y el detector anterior de movimientos permanecen disponibles.
+
+El nuevo análisis, en `src/extractor_sinavid/sinavid/positions.py`, sigue estas reglas:
+
+1. Agrupa por institución y pagaduría (normalización de mayúsculas, espacios y acentos).
+   Las pagadurías desconocidas se mantienen separadas. No supone equivalencias históricas.
+2. Ordena cada grupo cronológicamente; las fechas de término son inclusivas.
+   Los días sin cotización se calculan como inicio siguiente menos término anterior menos un día.
+3. Crea un tramo ante interrupción o primer registro de otra institución/pagaduría.
+   Las superposiciones y términos abiertos anteriores se separan para revisión.
+4. En continuidad, inicia un posible puesto/nivel/retabulación cuando el sueldo básico
+   aumenta al menos **10 %** y la nueva fecha es día **1, 15 o 16**, salvo el **1 de enero**.
+   El porcentaje compara el sueldo actual con el inmediatamente anterior de la misma pagaduría.
+5. Consolida los ajustes menores y los cortes del 1 de enero. Los cambios extraordinarios
+   en enero, disminuciones relevantes y aumentos fuera de los cortes se anotan para revisión.
+6. Si un sueldo vuelve exactamente al valor anterior en hasta **30 días**, con continuidad,
+   señala una variación transitoria sin generar dos puestos por esa secuencia.
+7. Mantiene las referencias y el conteo de registros de origen. Los duplicados exactos
+   dentro de una pagaduría conocida no crean límites adicionales.
+
+La referencia de 10 % y la ventana de 30 días son heurísticas ajustables en
+`PositionConfig` (no reglas oficiales ni estimaciones estadísticas). Un tramo
+es un **posible puesto o movimiento salarial**, no un nombramiento confirmado.
+El campo de tipo de período (p. ej. NORMAL o CERTIFICADO BDUTA) no forma parte
+del modelo Period actual; no se usa para clasificar. Los huecos de cotización
+observados no prueban desempleo. No se suman los huecos de pagaduría y los
+globales porque pueden cubrir los mismos días.
+
+Uso programático, sin interfaz:
+```python
+from decimal import Decimal
+from extractor_sinavid.sinavid.positions import (
+    PositionConfig, analyze_positions, export_analysis_csv,
+)
+
+# periods: lista de Period producida por el extractor.
+positions, gaps = analyze_positions(periods, PositionConfig(
+    min_increase_pct=Decimal("10"),
+    reversal_days=30,
+))
+export_analysis_csv(positions, "posibles_puestos_sinavid.csv")
+export_analysis_csv(gaps, "intervalos_sin_cotizacion.csv")
+```
+
+Pruebas (desde la carpeta del proyecto y con el paquete instalado):
+```powershell
+python -m unittest discover -s tests -p "test_sinavid_positions.py" -v
+python -m unittest discover -s tests -p "test_desktop_positions.py" -v
+```
