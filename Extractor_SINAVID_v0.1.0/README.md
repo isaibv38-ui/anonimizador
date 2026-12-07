@@ -2,7 +2,7 @@
 
 Aplicación local en Python para extraer PDFs SINAVID, convertir su JSON de palabras en una tabla de historial de cotización y enmascarar datos personales. La recuperación del JSON original es opcional y requiere un archivo cifrado y una contraseña.
 
-La carpeta conserva el nombre `Extractor_SINAVID_v0.1.0` por compatibilidad. Requiere Python 3.10 o posterior; se recomienda Python 3.12 para estos comandos. Exporta la tabla a CSV compatible con Excel; no incluye lectura de archivos Excel ni procesamiento RUSP.
+La carpeta conserva el nombre `Extractor_SINAVID_v0.1.0` por compatibilidad. Requiere Python 3.10 o posterior; se recomienda Python 3.12 para estos comandos. Exporta la tabla a CSV compatible con Excel; incluye importación tabular RUSP (CSV, XLSX y XLS).
 
 ## Instalación en Windows (PowerShell)
 
@@ -324,3 +324,36 @@ Pruebas (desde la carpeta del proyecto y con el paquete instalado):
 python -m unittest discover -s tests -p "test_sinavid_positions.py" -v
 python -m unittest discover -s tests -p "test_desktop_positions.py" -v
 ```
+
+## Módulo RUSP
+
+En la pestaña **RUSP**, seleccione un CSV o archivo Excel (primera hoja con los
+encabezados en la primera fila), correspondiente a una sola persona. Actualice
+las dependencias mediante python -m pip install -e . antes de importar Excel.
+No se procesan PDF de RUSP en este módulo ni se modifica el análisis SINAVID.
+
+- La quincena 1 comprende los días 1 a 15; la 2, del 16 al último día real del
+  mes. Se restan exactamente 15 días naturales a ambos extremos, conservando
+  aparte primer_reporte y ultimo_reporte. No equivale siempre a la quincena anterior.
+- Se agrupan quincenas consecutivas con el mismo ramo, UR, institución, UR reportada,
+  puesto y nivel. Una interrupción o cambio de clave crea otro tramo; los puestos
+  concurrentes se conservan. No se confirma vigencia o baja con estos datos.
+- La trayectoria conserva institucion, id_ur_reportada, ur_reportada, nombre_puesto,
+  nivel_tab_pagado, fecha_ingreso_apf, fecha_ingreso_institucion y
+  fecha_alta_ultimo_puesto, además de sueldo. Las fechas declaradas corresponden
+  a la última quincena del tramo; alta_declarada_inicial conserva la primera alta.
+- sueldo representa el sueldo básico/tabular de la última quincena; sueldo_inicio
+  el de la primera. Se aceptan, por orden de preferencia, sueldo_base_tab,
+  sueldobasetab, sueldo_base, sueldo_basico y sueldo; no se suma compensación
+  garantizada. Un importe ausente queda vacío. Los valores distintos de una misma
+  quincena se conservan separados por punto y coma y se marcan como conflicto.
+- Las modificaciones de fecha declarada y sueldo no separan por sí solas un puesto
+  continuo. Se registran en Movimientos administrativos, con el período de reporte
+  y valores anterior y nuevo.
+- Intervalos sin reporte muestra huecos globales entre quincenas observadas; la
+  ausencia de reporte no acredita desempleo. Cada tabla tiene exportación CSV.
+- La salida se estima por cobertura quincenal; las fechas declaradas no extienden
+  automáticamente el período observado.
+
+Pruebas sintéticas desde la carpeta del proyecto:
+    python -m unittest discover -s tests -p "test_rusp_trajectory.py" -v

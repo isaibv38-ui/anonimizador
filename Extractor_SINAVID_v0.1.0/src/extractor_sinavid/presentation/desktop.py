@@ -3,6 +3,7 @@ from tkinter import ttk, filedialog, messagebox
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from .. import __version__
+from .rusp_tab import RuspTab
 from ..bootstrap import build_extractor
 from ..infrastructure.export import export_json
 from ..sinavid.table import TABLE_COLUMNS, display_rows, export_table_csv, periods_to_frame
@@ -103,6 +104,7 @@ class Desktop:
             (110, 230, 240, 110, 110, 130, 185),
             "Exportar intervalos CSV", self.save_gaps,
         )
+        self.rusp = RuspTab(self.tabs, self.pool)
         self.raw = self.text_tab(self.tabs, "Texto original")
         self.warnings = self.text_tab(self.tabs, "Advertencias")
         root.protocol("WM_DELETE_WINDOW", self.close)
