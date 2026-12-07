@@ -10,6 +10,10 @@ from ..sinavid.movements import (
     DISPLAY_MOVEMENT_COLUMNS, display_movement_rows,
     export_movements_csv, movements_to_frame,
 )
+from ..sinavid.positions import (
+    GAP_COLUMNS, POSITION_COLUMNS, analyze_positions,
+    display_analysis_rows, export_analysis_csv,
+)
 
 
 class Desktop:
@@ -18,6 +22,8 @@ class Desktop:
         self.result = None
         self.frame = None
         self.movements_frame = None
+        self.positions_frame = None
+        self.gaps_frame = None
         self.source_path = None
         self.pool = ThreadPoolExecutor(max_workers=1)
         root.title(f"Extractor SINAVID | {__version__}")
@@ -82,9 +88,76 @@ class Desktop:
         moves_x.grid(row=1, column=0, sticky="ew")
         self.moves_tab.rowconfigure(0, weight=1)
         self.moves_tab.columnconfigure(0, weight=1)
+        self.positions_table, self.positions_csv_btn = self.analysis_tab(
+            "Posibles puestos", POSITION_COLUMNS,
+            ("ID", "Institución", "Pagaduría", "Inicio", "Término", "Motivo del inicio",
+             "Sueldo inicial", "Sueldo final", "Variación inicial", "Días sin cotización en pagaduría",
+             "Registros", "Páginas", "Observaciones"),
+            (50, 230, 240, 110, 110, 340, 120, 120, 125, 190, 90, 100, 450),
+            "Exportar posibles puestos CSV", self.save_positions,
+        )
+        self.gaps_table, self.gaps_csv_btn = self.analysis_tab(
+            "Intervalos sin cotización", GAP_COLUMNS,
+            ("Alcance", "Institución", "Pagaduría", "Inicio", "Término",
+             "Días del intervalo", "Días sin cotización global"),
+            (110, 230, 240, 110, 110, 130, 185),
+            "Exportar intervalos CSV", self.save_gaps,
+        )
         self.raw = self.text_tab(self.tabs, "Texto original")
         self.warnings = self.text_tab(self.tabs, "Advertencias")
         root.protocol("WM_DELETE_WINDOW", self.close)
+
+    def analysis_tab(self, title, columns, labels, widths, button_text, command):
+        frame = ttk.Frame(self.tabs)
+        self.tabs.add(frame, text=title)
+        button = ttk.Button(frame, text=button_text, command=command, state="disabled")
+        button.grid(row=0, column=0, sticky="w", padx=6, pady=6)
+        table = ttk.Treeview(frame, columns=columns, show="headings")
+        for key, label, width in zip(columns, labels, widths):
+            table.heading(key, text=label)
+            table.column(key, width=width, minwidth=50, anchor="w", stretch=False)
+        vertical = ttk.Scrollbar(frame, orient="vertical", command=table.yview)
+        horizontal = ttk.Scrollbar(frame, orient="horizontal", command=table.xview)
+        table.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
+        table.grid(row=1, column=0, sticky="nsew")
+        vertical.grid(row=1, column=1, sticky="ns")
+        horizontal.grid(row=2, column=0, sticky="ew")
+        frame.rowconfigure(1, weight=1)
+        frame.columnconfigure(0, weight=1)
+        return table, button
+
+    def _clear_position_analysis(self):
+        self.positions_frame = None
+        self.gaps_frame = None
+        for table_name, button_name in (
+            ("positions_table", "positions_csv_btn"), ("gaps_table", "gaps_csv_btn")
+        ):
+            table = getattr(self, table_name, None)
+            button = getattr(self, button_name, None)
+            if table is not None:
+                table.delete(*table.get_children())
+            if button is not None:
+                button.configure(state="disabled")
+
+    def _populate_position_analysis(self, periods):
+        self._clear_position_analysis()
+        try:
+            positions, gaps = analyze_positions(periods)
+            position_rows = display_analysis_rows(positions)
+            gap_rows = display_analysis_rows(gaps)
+        except Exception as exc:
+            # A new analysis must not prevent reviewing/exporting the original history.
+            return f"No se pudo generar el análisis de posibles puestos: {exc}"
+        self.positions_frame, self.gaps_frame = positions, gaps
+        for name, frame, rows in (("positions", positions, position_rows), ("gaps", gaps, gap_rows)):
+            table = getattr(self, f"{name}_table", None)
+            button = getattr(self, f"{name}_csv_btn", None)
+            if table is not None:
+                for values in rows:
+                    table.insert("", "end", values=values)
+            if button is not None:
+                button.configure(state="disabled" if frame.empty else "normal")
+        return None
 
     def text_tab(self, tabs, title):
         frame = ttk.Frame(tabs)
@@ -124,6 +197,7 @@ class Desktop:
         self.result = None
         self.frame = None
         self.movements_frame = None
+        self._clear_position_analysis()
         self.table.delete(*self.table.get_children())
         if hasattr(self, "moves_table"):
             self.moves_table.delete(*self.moves_table.get_children())
@@ -155,6 +229,7 @@ class Desktop:
             self.result = None
             self.frame = None
             self.movements_frame = None
+            self._clear_position_analysis()
             if hasattr(self, "moves_csv_btn"):
                 self.moves_csv_btn.configure(state="disabled")
             self.save_btn.configure(state="disabled")
@@ -172,10 +247,14 @@ class Desktop:
         for values in rows:
             self.table.insert("", "end", values=values)
         self.replace(self.raw, "\n\n".join(f"--- Pagina {p.number} | OCR: {p.used_ocr} ---\n{p.text}" for p in self.result.pages))
-        self.replace(self.warnings, "\n".join(self.result.warnings))
+        analysis_warning = self._populate_position_analysis(result.periods)
+        warnings = list(self.result.warnings)
+        if analysis_warning:
+            warnings.append(analysis_warning)
+        self.replace(self.warnings, "\n".join(warnings))
         self.tabs.select(self.table_tab)
         filename = self.source_path.name if self.source_path else (result.source_filename or "Documento")
-        self.status.set(f"{filename} | {len(self.result.pages)} páginas | {len(frame)} filas de cotización | {len(self.result.warnings)} advertencias")
+        self.status.set(f"{filename} | {len(self.result.pages)} páginas | {len(frame)} filas de cotización | {len(warnings)} advertencias")
         self.save_btn.configure(state="normal")
         self.csv_btn.configure(state="normal" if not frame.empty else "disabled")
         if hasattr(self, "moves_csv_btn"):
@@ -220,6 +299,29 @@ class Desktop:
                 messagebox.showerror("Error de exportación", str(exc))
                 return
             self.status.set(f"Movimientos CSV exportados: {Path(path).name}")
+
+    def _save_analysis(self, frame, filename, label):
+        if frame is None or frame.empty:
+            return
+        path = filedialog.asksaveasfilename(
+            defaultextension=".csv", initialfile=filename,
+            filetypes=[("Tabla CSV", "*.csv")],
+        )
+        if path:
+            try:
+                export_analysis_csv(frame, Path(path))
+            except (OSError, ValueError) as exc:
+                messagebox.showerror("Error de exportación", str(exc))
+                return
+            self.status.set(f"{label}: {Path(path).name}")
+
+    def save_positions(self):
+        self._save_analysis(getattr(self, "positions_frame", None),
+                            "posibles_puestos_sinavid.csv", "Posibles puestos exportados")
+
+    def save_gaps(self):
+        self._save_analysis(getattr(self, "gaps_frame", None),
+                            "intervalos_sin_cotizacion.csv", "Intervalos exportados")
 
     def close(self):
         self.pool.shutdown(wait=False, cancel_futures=True)
