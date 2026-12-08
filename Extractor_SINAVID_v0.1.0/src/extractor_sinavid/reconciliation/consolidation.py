@@ -5,6 +5,7 @@ from datetime import date, timedelta
 
 from .models import Evidence, Reconciliation
 from .normalization import link_reason, norm, suggestion
+from .temporal import coverage_detail, nearby_issues, validate_tolerance
 
 DAY = timedelta(days=1)
 
@@ -85,7 +86,7 @@ class _Draft:
         self.members.update(newer.members)
 
 
-def reconcile(sinavid, rusp, identity, *, equivalences=(), pef=(), hints=(), initial_issues=()):
+def reconcile(sinavid, rusp, identity, *, equivalences=(), pef=(), hints=(), initial_issues=(), method="integral", tolerance_days=15):
     """Split at actual source boundaries; merge only adjacent equivalent slices.
 
     A/B corroborate institutional/temporal evidence, not a legally verified job.
@@ -93,6 +94,12 @@ def reconcile(sinavid, rusp, identity, *, equivalences=(), pef=(), hints=(), ini
     """
     if identity not in ("VERIFICADA_IDENTIFICADOR", "CONFIRMADA_MANUALMENTE", "NO_VERIFICADA"):
         raise ValueError("Estado de evidencia de identidad desconocido.")
+    if method not in ("integral", "temporal"):
+        raise ValueError("Método de conciliación desconocido.")
+    temporal = method == "temporal"
+    if temporal:
+        validate_tolerance(tolerance_days)
+        equivalences, pef, hints = (), (), ()
     s_all, r_all = list(sinavid), list(rusp)
     all_records = s_all + r_all
     if not all_records:
@@ -120,7 +127,9 @@ def reconcile(sinavid, rusp, identity, *, equivalences=(), pef=(), hints=(), ini
     active = {}
     drafts, latest = [], {}
     issues = list(initial_issues)
-    s_index = _group(s_all, s_key)
+    s_index = _group(s_all, s_key) if not temporal else {}
+    linked_days = defaultdict(int)
+    source_refs = {e.ref: e for e in all_records}
 
     def issue(kind, start, end, records, detail):
         issues.append((kind, start, end, _refs(records), detail))
@@ -128,10 +137,18 @@ def reconcile(sinavid, rusp, identity, *, equivalences=(), pef=(), hints=(), ini
     def emit(start, end, s, r, grade, reason, notes, marker=None):
         # Salary changes do not themselves split a corroborated position.
         key = (s_key(s[0]) if s else (), r_key(r[0]) if r else (), grade, reason, marker)
+        if temporal and grade == "E":
+            # Each ambiguous original is retained, even when its descriptive fields match another.
+            key = (*key, tuple(e.ref for e in s + r))
         notes = set(notes)
+        if temporal:
+            notes.add("Método temporal: instituciones, identidad y puesto no validados por el cruce")
         notes.update(e.notes for e in s + r if e.notes)
         notes.add("Identidad: " + identity)
-        if s and r:
+        if temporal and s and r:
+            notes.add("Coincidencia de fechas exclusivamente; puesto e institución reportados por RUSP")
+            notes.add("Institución SINAVID: " + s[0].institution)
+        elif s and r:
             notes.add("Coincidencia institucional y temporal; puesto reportado por RUSP")
             if any(x.basic is not None and y.basic is not None and x.basic != y.basic for x in s for y in r):
                 notes.add("Importes básicos distintos; revisar conceptos y periodicidad")
@@ -150,13 +167,15 @@ def reconcile(sinavid, rusp, identity, *, equivalences=(), pef=(), hints=(), ini
         end = following - DAY
         if not active:
             continue
-        sg = _group((e for e in active.values() if e.source == "SINAVID"), s_key)
-        rg = _group((e for e in active.values() if e.source == "RUSP"), r_key)
+        # Matching in temporal mode depends only on coverage and number of active source rows.
+        # Descriptive source keys are used solely to consolidate adjacent output slices.
+        sg = _group((e for e in active.values() if e.source == "SINAVID"), (lambda e: e.ref) if temporal else s_key)
+        rg = _group((e for e in active.values() if e.source == "RUSP"), (lambda e: e.ref) if temporal else r_key)
         edges, s_links, r_links = {}, defaultdict(list), defaultdict(list)
         pending_s, pending_r = set(), set()
         for sk, ss in sg.items():
             for rk, rr in rg.items():
-                reason = link_reason(ss[0], rr[0], start, end, equivalences)
+                reason = "Coincidencia temporal" if temporal else link_reason(ss[0], rr[0], start, end, equivalences)
                 if reason:
                     edges[sk, rk] = reason
                     s_links[sk].append(rk)
@@ -173,6 +192,12 @@ def reconcile(sinavid, rusp, identity, *, equivalences=(), pef=(), hints=(), ini
                 issue("CORRESPONDENCIA_AMBIGUA", start, end, ss + rr, "No se asignó un puesto a una cotización de forma automática")
                 continue
             notes = [reason]
+            if temporal:
+                linked_days[ss[0].ref, rr[0].ref] += (end-start).days + 1
+                emit(start, end, ss, rr, "B", reason, notes)
+                paired_s.add(sk)
+                paired_r.add(rk)
+                continue
             partial = any(not _covers(s_index[sk], e.start, e.end) for e in rr)
             if reason.startswith("Equivalencia aprobada:"):
                 partial = partial or any(not any(eq.matches(ss[0], e, e.start, e.end) for eq in equivalences) for e in rr)
@@ -193,6 +218,8 @@ def reconcile(sinavid, rusp, identity, *, equivalences=(), pef=(), hints=(), ini
             if sk in paired_s:
                 continue
             ambiguous = bool(s_links[sk] or sk in pending_s or _conflict(ss))
+            if temporal and len(sg) > 1:
+                ambiguous = True
             matching_hints = [h for h in hints if norm(h.institution) == norm(ss[0].institution)
                               and norm(h.unit) == norm(ss[0].unit) and h.start <= start and (h.end is None or end <= h.end)]
             hint = max(matching_hints, key=lambda h: h.start) if matching_hints else None
@@ -201,7 +228,7 @@ def reconcile(sinavid, rusp, identity, *, equivalences=(), pef=(), hints=(), ini
             if hint:
                 notes.append("Posible cambio de puesto/nivel/retabulación SINAVID; no confirmado")
             if ambiguous:
-                notes.append("Correspondencia institucional o laboral pendiente de revisión")
+                notes.append("Coincidencias temporales simultáneas; revisar" if temporal else "Correspondencia institucional o laboral pendiente de revisión")
             if rg and not s_links[sk]:
                 notes.append("RUSP reporta otra institución o adscripción simultáneamente; revisar sin presumir conflicto")
                 issue("OTRA_ADSCRIPCION_SIMULTANEA", start, end, ss + [e for rr in rg.values() for e in rr], notes[-1])
@@ -210,14 +237,23 @@ def reconcile(sinavid, rusp, identity, *, equivalences=(), pef=(), hints=(), ini
         for rk, rr in rg.items():
             if rk in paired_r:
                 continue
-            ambiguous = bool(r_links[rk] or rk in pending_r or _conflict(rr) or not norm(rr[0].institution))
+            ambiguous = bool(r_links[rk] or rk in pending_r or _conflict(rr) or (not temporal and not norm(rr[0].institution)))
+            if temporal and len(rg) > 1:
+                ambiguous = True
             notes = ["Puesto reportado solo por RUSP; cotización no corroborada"]
             if ambiguous:
-                notes.append("Correspondencia o registros RUSP ambiguos")
+                notes.append("Coincidencias temporales simultáneas; revisar" if temporal else "Correspondencia o registros RUSP ambiguos")
             if sg and not r_links[rk]:
                 notes.append("SINAVID reporta otra institución o adscripción simultáneamente; revisar sin presumir conflicto")
             emit(start, end, [], rr, "E" if ambiguous else "C", "RUSP", notes)
             issue("RUSP_REVISAR" if ambiguous else "SOLO_RUSP", start, end, rr, notes[0])
+
+    if temporal:
+        for (sref, rref), days in sorted(linked_days.items()):
+            s, r = source_refs[sref], source_refs[rref]
+            issue("COBERTURA_TEMPORAL", max(s.start, r.start), min(s.end, r.end), [s, r],
+                  coverage_detail(s, r, days))
+        issues.extend(nearby_issues(s_all, r_all, tolerance_days))
 
     # Global gaps are the complement of the union, never the sum of source gaps.
     frontier = lo - DAY
@@ -284,4 +320,4 @@ def reconcile(sinavid, rusp, identity, *, equivalences=(), pef=(), hints=(), ini
                              e.position, e.level, e.ramo, e.ur_code, e.reported_ur_code, e.plaza,
                              e.basic, e.compensation, e.apf, e.entry, e.alta, e.notes))
     unique_issues = tuple(sorted(set(issues), key=lambda x: (x[1] or date.min, x[2] or date.min, x[0], x[3], x[4])))
-    return Reconciliation(tuple(rows), unique_issues, tuple(evidence), identity)
+    return Reconciliation(tuple(rows), unique_issues, tuple(evidence), identity, method)

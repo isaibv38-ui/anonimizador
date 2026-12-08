@@ -441,3 +441,49 @@ Pruebas desde la carpeta del proyecto:
 python -m unittest discover -s tests -p "test_reconciliation.py" -v
 python -m unittest discover -s tests -p "test_rusp_trajectory.py" -v
 ```
+
+### Métodos de conciliación: temporal e integral
+
+En **Trayectoria consolidada** seleccione uno de los métodos:
+
+- **Temporal (solo fechas)**, predeterminado en la interfaz: compara intervalos
+  inclusivos de cada fila original SINAVID y cada quincena RUSP ajustada con
+  la regla histórica. Vincula únicamente una fila activa de cada fuente en
+  cada fragmento de tiempo, independientemente de nombres de instituciones,
+  pagadurías, niveles, sueldos, catálogos o indicios salariales. Si hay varias
+  filas simultáneas de una misma fuente, incluso duplicados, se mantienen por
+  separado como ambiguas (E); no se selecciona una por atributos descriptivos.
+- **Integral**: mantiene el método existente de fechas, instituciones,
+  equivalencias y posibles movimientos SINAVID. Los catálogos son opcionales.
+
+El modo temporal conserva las partes de una sola fuente y los huecos globales,
+no rellena quincenas faltantes ni extiende puestos a fechas no observadas. Se
+consolidan fragmentos contiguos de presentación cuando conservan las mismas
+claves descriptivas de origen y clasificación; las claves no deciden el enlace
+entre fuentes. Sueldos, niveles, adscripciones y fechas de alta se muestran como
+información de origen; no se usan para buscar coincidencias entre fuentes.
+La tabla de evidencia conserva cada fila/página y las fechas vinculadas.
+
+En **Discrepancias y revisión**, las entradas `COBERTURA_TEMPORAL` clasifican
+las intersecciones de cada par original vinculado: exacta, RUSP contenido en
+SINAVID, SINAVID contenido en RUSP o parcial. Informan días de intersección,
+porcentaje respecto de cada intervalo y días vinculados sin ambigüedad. Los
+porcentajes son cobertura de fechas, no probabilidad de empleo. La clasificación
+máxima de un vínculo temporal es B: no acredita identidad, institución ni puesto.
+
+La tolerancia temporal (0–30 días; 15 por defecto) solo genera sugerencias de
+límites próximos (`LIMITES_TEMPORALES_CERCANOS`); no desplaza fechas ni vincula
+períodos disjuntos. Cero desactiva las sugerencias. El valor no afecta al modo
+integral. La fecha de corte SINAVID se sigue requiriendo si hay períodos abiertos.
+Cambiar el método o la tolerancia invalida los resultados previos.
+
+Las tres tablas y sus encabezados CSV se conservan. No se modifica el algoritmo
+original de RUSP ni el extractor y detector de SINAVID. La API programática
+conserva `method="integral"` por compatibilidad; use `method="temporal"` y
+`tolerance_days=15` en `reconcile_documents()` para el nuevo modo.
+
+Pruebas de los dos métodos:
+
+```powershell
+python -m unittest discover -s tests -p "test_*reconciliation.py" -v
+```
