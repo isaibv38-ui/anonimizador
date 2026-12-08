@@ -364,12 +364,11 @@ Pruebas sintéticas desde la carpeta del proyecto:
 En **Trayectoria consolidada**, después de cargar los documentos de la misma persona en
 las pestañas SINAVID y RUSP, indique el corte del documento SINAVID si hay un período
 abierto y pulse **Generar trayectoria**. El corte es la fecha del documento, no la
-fecha de ejecución. Si los identificadores válidos CURP/RFC no permiten corroborar
-la identidad de todas las filas, se requiere confirmación manual tras revisar ambos
-documentos. Identificadores contradictorios bloquean la conciliación incluso con
-confirmación manual. Los números de empleado y los nombres no son por sí solos
-identificadores equivalentes entre instituciones. Los cambios de documento reinician
-la confirmación y descartan resultados anteriores.
+fecha de ejecución. No se comprueba la identidad mediante CURP/RFC ni se exige
+confirmación manual. Es responsabilidad del usuario cargar documentos de una sola
+persona. El resultado señala identidad no verificada; las discrepancias entre
+identificadores no bloquean la conciliación. Los cambios de documento descartan
+resultados anteriores.
 
 El motor independiente usa períodos SINAVID individuales y las filas originales de
 la hoja RUSP almacenadas solo en memoria. No modifica las tablas ni las reglas de
@@ -417,12 +416,13 @@ Ninguna sugerencia aproximada produce una unión automática.
 * **Evidencia de origen**: vincula cada tramo con las filas de la primera hoja
   del Excel/CSV RUSP o páginas/períodos SINAVID, fechas originales y ajustadas,
   fechas vinculadas, importes, unidades y fechas declaradas. Los identificadores
-  usados para validar identidad no se exportan como campos. Conserve los archivos
+  personales no se exportan como campos. Conserve los archivos
   originales y los tres CSV de la misma ejecución para auditar.
 
 Clasificación por evidencia (no probabilidad ni certificación de nombramiento):
-A = coincidencia institucional y temporal no ambigua, con identificador común;
-B = coincidencia parcial, identidad confirmada manualmente, OCR o datos incompletos;
+A = coincidencia institucional y temporal no ambigua, con identidad verificada
+    por un proceso externo (no se asigna en la aplicación actual);
+B = coincidencia parcial, identidad no verificada, OCR o datos incompletos;
 C = una sola fuente; D = cotización SINAVID con indicio de cambio no corroborado;
 E = conflicto o correspondencia institucional/laboral ambigua. Cuando hay varias
 asignaciones plausibles no se fuerza una correspondencia. Los registros de una

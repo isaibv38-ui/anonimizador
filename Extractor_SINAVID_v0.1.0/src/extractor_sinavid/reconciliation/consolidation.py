@@ -91,8 +91,8 @@ def reconcile(sinavid, rusp, identity, *, equivalences=(), pef=(), hints=(), ini
     A/B corroborate institutional/temporal evidence, not a legally verified job.
     C is one source, D a SINAVID-only movement hypothesis, E an ambiguity.
     """
-    if identity not in ("VERIFICADA_IDENTIFICADOR", "CONFIRMADA_MANUALMENTE"):
-        raise ValueError("La conciliación requiere validar la identidad.")
+    if identity not in ("VERIFICADA_IDENTIFICADOR", "CONFIRMADA_MANUALMENTE", "NO_VERIFICADA"):
+        raise ValueError("Estado de evidencia de identidad desconocido.")
     s_all, r_all = list(sinavid), list(rusp)
     all_records = s_all + r_all
     if not all_records:
