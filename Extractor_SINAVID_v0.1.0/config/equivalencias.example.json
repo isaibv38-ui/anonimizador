@@ -1,0 +1,17 @@
+{
+  "descripcion": "Plantilla vacía. Agregar únicamente equivalencias institucionales revisadas; el catálogo PEF no prueba identidad de instituciones.",
+  "equivalencias": [],
+  "campos": {
+    "sinavid": "Denominación exacta en SINAVID",
+    "rusp": "Denominación exacta en RUSP",
+    "inicio": "AAAA-MM-DD (inclusive)",
+    "fin": "AAAA-MM-DD (inclusive)",
+    "justificacion": "Documento o referencia que acredita la equivalencia",
+    "aprobada": "true únicamente después de revisión",
+    "pagaduria": "Opcional: restringir a pagaduría SINAVID",
+    "ur_reportada": "Opcional: restringir a unidad RUSP",
+    "id_ramo": "Opcional: clave RUSP de dos dígitos",
+    "id_ur": "Opcional: clave de unidad responsable RUSP",
+    "id_ur_reportada": "Opcional: clave de unidad reportada RUSP"
+  }
+}

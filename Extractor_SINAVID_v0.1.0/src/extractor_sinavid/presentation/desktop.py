@@ -4,6 +4,7 @@ from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from .. import __version__
 from .rusp_tab import RuspTab
+from .reconciliation_tab import ReconciliationTab
 from ..bootstrap import build_extractor
 from ..infrastructure.export import export_json
 from ..sinavid.table import TABLE_COLUMNS, display_rows, export_table_csv, periods_to_frame
@@ -105,6 +106,10 @@ class Desktop:
             "Exportar intervalos CSV", self.save_gaps,
         )
         self.rusp = RuspTab(self.tabs, self.pool)
+        self.reconciliation = ReconciliationTab(
+            self.tabs, self.pool, lambda: (self.result, self.rusp.result, self.positions_frame)
+        )
+        self.rusp.on_source_change = self.reconciliation.source_changed
         self.raw = self.text_tab(self.tabs, "Texto original")
         self.warnings = self.text_tab(self.tabs, "Advertencias")
         root.protocol("WM_DELETE_WINDOW", self.close)
@@ -197,6 +202,8 @@ class Desktop:
         path = Path(path)
         self.source_path = path
         self.result = None
+        if hasattr(self, "reconciliation"):
+            self.reconciliation.source_changed(sinavid=True)
         self.frame = None
         self.movements_frame = None
         self._clear_position_analysis()

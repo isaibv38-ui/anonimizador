@@ -358,3 +358,86 @@ el sueldo representativo ni ninguna de las ocho columnas originales.
 
 Pruebas sintéticas desde la carpeta del proyecto:
     python -m unittest discover -s tests -p "test_rusp_trajectory.py" -v
+
+## Conciliación SINAVID / RUSP
+
+En **Trayectoria consolidada**, después de cargar los documentos de la misma persona en
+las pestañas SINAVID y RUSP, indique el corte del documento SINAVID si hay un período
+abierto y pulse **Generar trayectoria**. El corte es la fecha del documento, no la
+fecha de ejecución. Si los identificadores válidos CURP/RFC no permiten corroborar
+la identidad de todas las filas, se requiere confirmación manual tras revisar ambos
+documentos. Identificadores contradictorios bloquean la conciliación incluso con
+confirmación manual. Los números de empleado y los nombres no son por sí solos
+identificadores equivalentes entre instituciones. Los cambios de documento reinician
+la confirmación y descartan resultados anteriores.
+
+El motor independiente usa períodos SINAVID individuales y las filas originales de
+la hoja RUSP almacenadas solo en memoria. No modifica las tablas ni las reglas de
+los módulos anteriores. Reutiliza el cálculo quincenal original por fila (resta
+15 días y ajuste a límites quincenales), así como el detector SINAVID de posibles
+cambios. No extiende «A la fecha» de RUSP ni inventa cobertura de quincenas faltantes.
+Los intervalos se consideran inclusivos; se conservan coincidencias parciales,
+fuentes únicas, puestos simultáneos, huecos globales y referencias a cada fila/página.
+
+### Equivalencias institucionales
+
+La coincidencia exacta tras normalizar mayúsculas, acentos y espacios es candidata
+a vínculo institucional. Las equivalencias históricas deben ser revisadas. Cargue
+un JSON con la estructura de `config/equivalencias.example.json`. Cada entrada
+requiere `sinavid`, `rusp`, `inicio`, `fin`, `justificacion`, `aprobada: true` y puede
+restringirse con `pagaduria`, `ur_reportada`, `id_ramo`, `id_ur`, `id_ur_reportada`.
+Los intervalos de vigencia son inclusivos. Las equivalencias explícitas acotan
+las coincidencias automáticas y no establecen equivalencias transitivas. No se
+incluyen equivalencias aprobadas por defecto.
+
+Opcionalmente cargue `catalogo_historico_ramos_pef_2000_2026.json` (estructura
+`metadata.ejercicio_de_corte`, `ramos[].id_ramo`, `historial[].nombre/siglas/inicio/fin`).
+Se usa el ejercicio de reporte RUSP para sugerir posibles coincidencias, no para
+autorizar un vínculo: ramo presupuestario, institución, UR y pagaduría no son
+necesariamente lo mismo. También se sugieren nombres parecidos con `difflib`.
+Ninguna sugerencia aproximada produce una unión automática.
+
+### Resultados y revisión
+
+* **Trayectoria**: las 13 columnas de RUSP más `Confiabilidad` e `ID evidencia`.
+  Los puestos/niveles/UR se toman del RUSP de cada tramo, nunca se retropropagan.
+  El sueldo se toma del registro final disponible del tramo, con concepto indicado:
+  RUSP base + compensación si ambos están informados, base RUSP si solo se conoce
+  esa cifra, o básico SINAVID. Los tramos ambiguos no seleccionan sueldo. Los
+  sueldos de origen permanecen separados en Evidencia; no se equiparan las bases
+  salariales de forma automática. Esta regla de presentación es exclusiva del
+  módulo de conciliación y no cambia el sueldo representativo de RUSP.
+* **Discrepancias y revisión**: períodos sin cobertura, coincidencias parciales,
+  adscripciones simultáneas, cambios RUSP de puesto/nivel/UR y fechas declaradas,
+  diferencias de importe básico, indicios salariales SINAVID y posibles desfases.
+  Un indicio con cambio RUSP cercano hasta 15 días es solo sugerencia de revisión;
+  no desplaza ninguna fecha. Las anotaciones manuales no elevan la clasificación
+  automática; se exportan en `revision_manual`. Se pierden al regenerar si no se
+  exportaron antes.
+* **Evidencia de origen**: vincula cada tramo con las filas de la primera hoja
+  del Excel/CSV RUSP o páginas/períodos SINAVID, fechas originales y ajustadas,
+  fechas vinculadas, importes, unidades y fechas declaradas. Los identificadores
+  usados para validar identidad no se exportan como campos. Conserve los archivos
+  originales y los tres CSV de la misma ejecución para auditar.
+
+Clasificación por evidencia (no probabilidad ni certificación de nombramiento):
+A = coincidencia institucional y temporal no ambigua, con identificador común;
+B = coincidencia parcial, identidad confirmada manualmente, OCR o datos incompletos;
+C = una sola fuente; D = cotización SINAVID con indicio de cambio no corroborado;
+E = conflicto o correspondencia institucional/laboral ambigua. Cuando hay varias
+asignaciones plausibles no se fuerza una correspondencia. Los registros de una
+sola fuente conservan su evidencia; la ausencia de ambas no acredita desempleo.
+
+Use **Anotar revisión** para documentar la decisión del analista, y **Exportar CSV**
+en cada tabla. Si valida una nueva equivalencia, actualice el catálogo y regenere.
+Los cambios de salario sin cambio observable de puesto/nivel/adscripción no
+crean por sí solos un nuevo puesto. La precisión a nivel de nombramiento requiere
+validación documental externa; las pruebas sintéticas no establecen una tasa de
+precisión en expedientes reales.
+
+Pruebas desde la carpeta del proyecto:
+
+```powershell
+python -m unittest discover -s tests -p "test_reconciliation.py" -v
+python -m unittest discover -s tests -p "test_rusp_trajectory.py" -v
+```
