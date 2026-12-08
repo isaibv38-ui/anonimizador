@@ -44,6 +44,9 @@ class RuspTab:
 
     def load(self, path):
         self.result = None
+        callback = getattr(self, "on_source_change", None)
+        if callback is not None:
+            callback()
         self.load_button.configure(state="disabled")
         self.save_button.configure(state="disabled")
         self.table.delete(*self.table.get_children())

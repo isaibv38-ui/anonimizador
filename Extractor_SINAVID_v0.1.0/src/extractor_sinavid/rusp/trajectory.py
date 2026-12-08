@@ -2,7 +2,7 @@
 import csv
 from collections import defaultdict
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from itertools import groupby, pairwise
 from pathlib import Path
@@ -25,6 +25,7 @@ OUTPUT_HEADERS = HEADERS + EXTRA_HEADERS
 class RuspResult:
     rows: list[tuple]
     invalid_rows: int
+    source_rows: tuple = field(default=(), compare=False, repr=False)
 
 
 def _metadata(value):
@@ -84,7 +85,7 @@ def analyze_rusp_rows(rows) -> RuspResult:
     members = _source_groups(rows, periods)
     enriched = [(*row, *_closing_metadata(row, group))
                 for row, group in zip(original, members, strict=True)]
-    return RuspResult(enriched, invalid)
+    return RuspResult(enriched, invalid, tuple(rows))
 
 
 def load_rusp(path: Path) -> RuspResult:
