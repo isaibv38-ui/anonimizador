@@ -56,3 +56,4 @@ class Reconciliation:
     issues: tuple[tuple, ...]
     evidence: tuple[tuple, ...]
     identity: str
+    method: str = "integral"

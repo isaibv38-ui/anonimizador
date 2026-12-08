@@ -19,15 +19,27 @@ class ReconciliationTab:
         options = ttk.Frame(self.frame, padding=8)
         options.pack(fill="x")
         self.cutoff = tk.StringVar(master=self.frame)
+        self.method = tk.StringVar(master=self.frame, value="temporal")
+        self.tolerance = tk.StringVar(master=self.frame, value="15")
         ttk.Label(options, text="Corte SINAVID (AAAA-MM-DD, requerido si abierto):").grid(row=0, column=0, sticky="w")
         ttk.Entry(options, textvariable=self.cutoff, width=13).grid(row=0, column=1, sticky="w", padx=5)
         ttk.Label(options, text="Identidad no verificada: cargue documentos de una sola persona.").grid(row=1, column=0, columnspan=3, sticky="w")
-        ttk.Button(options, text="Cargar equivalencias aprobadas", command=self.load_equivalences).grid(row=2, column=0, sticky="w")
-        ttk.Button(options, text="Cargar catálogo PEF (opcional)", command=self.load_pef).grid(row=2, column=1, columnspan=2, sticky="w")
+        methods = ttk.Frame(options)
+        methods.grid(row=2, column=0, columnspan=3, sticky="w", pady=4)
+        ttk.Label(methods, text="Método:").pack(side="left")
+        ttk.Radiobutton(methods, text="Temporal (solo fechas)", value="temporal", variable=self.method).pack(side="left", padx=4)
+        ttk.Radiobutton(methods, text="Integral", value="integral", variable=self.method).pack(side="left", padx=4)
+        ttk.Label(methods, text="Tolerancia (días):").pack(side="left", padx=(12, 3))
+        self.tolerance_input = ttk.Spinbox(methods, from_=0, to=30, width=4, textvariable=self.tolerance)
+        self.tolerance_input.pack(side="left")
+        self.eq_button = ttk.Button(options, text="Cargar equivalencias aprobadas", command=self.load_equivalences)
+        self.eq_button.grid(row=3, column=0, sticky="w")
+        self.pef_button = ttk.Button(options, text="Cargar catálogo PEF (opcional)", command=self.load_pef)
+        self.pef_button.grid(row=3, column=1, columnspan=2, sticky="w")
         self.generate_button = ttk.Button(options, text="Generar trayectoria", command=self.generate)
-        self.generate_button.grid(row=3, column=0, sticky="w", pady=5)
+        self.generate_button.grid(row=4, column=0, sticky="w", pady=5)
         self.catalog_status = tk.StringVar(master=self.frame, value="Equivalencias aprobadas: 0 | PEF: no cargado")
-        ttk.Label(options, textvariable=self.catalog_status).grid(row=3, column=1, columnspan=2, sticky="w")
+        ttk.Label(options, textvariable=self.catalog_status).grid(row=4, column=1, columnspan=2, sticky="w")
         self.status = tk.StringVar(master=self.frame, value="Cargue SINAVID y RUSP en sus pestañas.")
         ttk.Label(self.frame, textvariable=self.status, padding=6, wraplength=900).pack(fill="x")
         self.notebook = ttk.Notebook(self.frame)
@@ -36,6 +48,19 @@ class ReconciliationTab:
         for key, title in (("rows", "Trayectoria"), ("issues", "Discrepancias y revisión"), ("evidence", "Evidencia de origen")):
             self.add_table(key, title)
         self.cutoff.trace_add("write", lambda *_: self.invalidate())
+        self.method.trace_add("write", lambda *_: self.method_changed())
+        self.tolerance.trace_add("write", lambda *_: self.invalidate())
+        self.update_method_controls()
+
+    def update_method_controls(self):
+        temporal = self.method.get() == "temporal"
+        self.eq_button.configure(state="disabled" if temporal else "normal")
+        self.pef_button.configure(state="disabled" if temporal else "normal")
+        self.tolerance_input.configure(state="normal" if temporal else "disabled")
+
+    def method_changed(self):
+        self.update_method_controls()
+        self.invalidate()
 
     def add_table(self, key, title):
         frame = ttk.Frame(self.notebook)
@@ -106,12 +131,21 @@ class ReconciliationTab:
         except ValueError:
             messagebox.showerror("Conciliación", "Use AAAA-MM-DD para el corte SINAVID.")
             return
+        method = self.method.get()
+        try:
+            tolerance = int(self.tolerance.get()) if method == "temporal" else 15
+            if not 0 <= tolerance <= 30:
+                raise ValueError
+        except ValueError:
+            messagebox.showerror("Conciliación", "La tolerancia debe ser un entero entre 0 y 30 días.")
+            return
         self.invalidate()
         token = self.generation
         self.generate_button.configure(state="disabled")
         self.status.set("Conciliando evidencia de ambas fuentes...")
         future = self.pool.submit(reconcile_documents, s, r.source_rows, cutoff=cutoff,
-                                  equivalences=self.equivalences, pef=self.pef, positions_frame=positions)
+                                  equivalences=self.equivalences, pef=self.pef, positions_frame=positions,
+                                  method=method, tolerance_days=tolerance)
         self.frame.after(100, lambda: self.poll(future, token))
 
     def poll(self, future, token):
@@ -134,7 +168,7 @@ class ReconciliationTab:
                 table.insert("", "end", iid=str(i), values=display((*row, "") if key == "issues" else row))
             button.configure(state="normal" if data else "disabled")
         self.notebook.select(0)
-        self.status.set(f"{len(result.rows)} tramos | {len(result.issues)} observaciones | {len(result.evidence)} vínculos | {result.identity}. A/B no confirman nombramiento.")
+        self.status.set(f"Método: {result.method} | {len(result.rows)} tramos | {len(result.issues)} observaciones | {len(result.evidence)} vínculos | {result.identity}. A/B no confirman nombramiento.")
 
     def review(self):
         table, _ = self.tables["issues"]
