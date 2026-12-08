@@ -53,7 +53,7 @@ class ReconciliationTest(unittest.TestCase):
         r = run([period("2024-02-01", "2024-02-29")], a, b)
         self.assertEqual(len(r.rows), 1)
         t = r.rows[0]
-        self.assertEqual((t[3], t[4], t[5], t[13]), (D("2024-02-01"), D("2024-02-29"), M(170), "A"))
+        self.assertEqual((t[3], t[4], t[5], t[13]), (D("2024-02-01"), D("2024-02-29"), M(170), "B"))
         self.assertEqual(t[12], "01/02/2024")
         self.assertEqual(len(r.evidence), 3)
         self.assertIn("FECHA_DECLARADA_MODIFICADA", {i[0] for i in r.issues})
@@ -69,18 +69,20 @@ class ReconciliationTest(unittest.TestCase):
             (D("2024-03-16"), D("2024-03-31"), "SINAVID")])
         self.assertEqual(r.rows[1][2], "No identificado")
 
-    def test_identity_block_and_manual(self):
+    def test_identity_not_checked(self):
         p = period("2024-02-01", "2024-02-15")
-        with self.assertRaisesRegex(ValueError, "no coinciden"):
-            run([p], raw(2, 2, identity=OTHER), manual=True)
-        with self.assertRaisesRegex(ValueError, "Identidad ambigua"):
-            run([p], raw(2, 2), raw(3, 1, identity=OTHER), manual=True)
-        with self.assertRaisesRegex(ValueError, "confirme manualmente"):
-            run([p], raw(2, 2, identity=""))
-        r = run([p], raw(2, 2, identity=""), manual=True)
-        self.assertEqual(r.rows[0][13], "B")
-        self.assertEqual(r.identity, "CONFIRMADA_MANUALMENTE")
-        self.assertNotIn(ID, str(r))
+        for identity in (ID, OTHER, ""):
+            r = run([p], raw(2, 2, identity=identity))
+            self.assertEqual(r.rows[0][13], "B")
+            self.assertEqual(r.identity, "NO_VERIFICADA")
+            self.assertIn("IDENTIDAD_NO_VERIFICADA", {i[0] for i in r.issues})
+            self.assertNotIn(ID, str(r))
+            self.assertNotIn(OTHER, str(r))
+        # The old manual flag is accepted but does not change the outcome.
+        self.assertEqual(run([p], raw(2, 2, identity=OTHER), manual=True),
+                         run([p], raw(2, 2, identity=OTHER)))
+        mixed = run([p], raw(2, 2), raw(3, 1, identity=OTHER))
+        self.assertEqual(mixed.identity, "NO_VERIFICADA")
 
     def test_ambiguous_same_institution_never_assigns(self):
         p = period("2024-02-01", "2024-02-15")
@@ -125,7 +127,7 @@ class ReconciliationTest(unittest.TestCase):
 
     def test_level_and_salary_indication(self):
         s = doc(period("2024-02-01", "2024-02-15"), period("2024-02-16", "2024-02-29", basic=150))
-        rs, _, _ = read_rusp([HEADER, raw(2, 2), raw(3, 1, nivel="N22")])
+        rs, _ = read_rusp([HEADER, raw(2, 2), raw(3, 1, nivel="N22")])
         ss = read_sinavid(s, None)
         hint = Hint("Institución A", "Nomina A", D("2024-02-16"), D("2024-02-29"), M(50))
         r = reconcile(ss, rs, VERIFIED, hints=[hint])
@@ -138,7 +140,7 @@ class ReconciliationTest(unittest.TestCase):
 
     def test_same_position_salary_hint_does_not_split(self):
         s = doc(period("2024-02-01", "2024-02-15"), period("2024-02-16", "2024-02-29", basic=150))
-        rs, _, _ = read_rusp([HEADER, raw(2, 2), raw(3, 1)])
+        rs, _ = read_rusp([HEADER, raw(2, 2), raw(3, 1)])
         hint = Hint("Institución A", "Nomina A", D("2024-02-16"), None, M(50))
         r = reconcile(read_sinavid(s, None), rs, VERIFIED, hints=[hint])
         self.assertEqual(len(r.rows), 1)
@@ -216,11 +218,10 @@ class ReconciliationTest(unittest.TestCase):
         r = run([period("2024-02-01", "2024-02-15"), period("2024-02-16", "2024-02-29", basic=150)], raw(2, 2), raw(3, 1, nivel="N22"))
         self.assertTrue(any("coincide con cambio RUSP" in i[4] for i in r.issues))
 
-    def test_confirmation_reset_for_new_sources(self):
+    def test_cutoff_reset_for_new_sources(self):
         tab = ReconciliationTab.__new__(ReconciliationTab)
-        tab.manual, tab.cutoff, tab.invalidate = Mock(), Mock(), Mock()
+        tab.cutoff, tab.invalidate = Mock(), Mock()
         tab.source_changed(sinavid=True)
-        tab.manual.set.assert_called_once_with(False)
         tab.cutoff.set.assert_called_once_with("")
         tab.invalidate.assert_called_once()
 

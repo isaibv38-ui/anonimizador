@@ -4,7 +4,6 @@ from decimal import Decimal
 
 from ..rusp.formatting import amount, normalized
 from ..rusp.rusp import REQUIRED, column_indexes, fortnight_boundary, rusp_record
-from .identity import sinavid_ids, verify_identity
 from .models import Evidence, Hint
 
 DAY = timedelta(days=1)
@@ -45,7 +44,7 @@ def read_rusp(rows):
     names = [normalized(cell).replace(" ", "_") for cell in rows[header]]
     if len([n for n in names if n]) != len({n for n in names if n}):
         raise ValueError("RUSP contiene encabezados duplicados; revise el archivo de origen.")
-    evidence, identities, issues = [], [], []
+    evidence, issues = [], []
     for number, row in enumerate(rows[header + 1:], header + 2):
         if not any(_text(v) for v in row):
             continue
@@ -55,7 +54,6 @@ def read_rusp(rows):
             return at(names.index(name)) if name in names else None
         def original(name):
             return at(columns[name])
-        identities.append({kind: _text(original(kind)) for kind in ("curp", "rfc", "name")})
         ref = f"R{number}"
         record = rusp_record(row, columns)
         if record is None:
@@ -76,7 +74,7 @@ def read_rusp(rows):
                                  "Fechas estimadas por regla quincenal original"))
     if not evidence:
         raise ValueError("No hay quincenas RUSP válidas.")
-    return evidence, identities, issues
+    return evidence, issues
 
 
 def read_sinavid(result, cutoff):
@@ -113,10 +111,12 @@ def hints_from_frame(frame):
                  if row.motivo_inicio == "POSIBLE_CAMBIO_PUESTO_NIVEL_RETABULACION")
 
 
-def prepare(result, rows, cutoff=None, manual=False):
-    r, identities, issues = read_rusp(rows)
-    identity = verify_identity(sinavid_ids(result.pages), identities, manual)
+def prepare(result, rows, cutoff=None):
+    r, issues = read_rusp(rows)
     s = read_sinavid(result, cutoff)
+    identity = "NO_VERIFICADA"
+    issues.append(("IDENTIDAD_NO_VERIFICADA", None, None, "SINAVID / RUSP",
+                   "La conciliación no comprueba identidad; utilice documentos de una sola persona."))
     if result.warnings:
         # Extraction warnings may contain private text; do not copy it into reports.
         issues.append(("ADVERTENCIA_EXTRACCION", None, None, "SINAVID", "Consultar advertencias del extractor original"))

@@ -19,10 +19,9 @@ class ReconciliationTab:
         options = ttk.Frame(self.frame, padding=8)
         options.pack(fill="x")
         self.cutoff = tk.StringVar(master=self.frame)
-        self.manual = tk.BooleanVar(master=self.frame, value=False)
         ttk.Label(options, text="Corte SINAVID (AAAA-MM-DD, requerido si abierto):").grid(row=0, column=0, sticky="w")
         ttk.Entry(options, textvariable=self.cutoff, width=13).grid(row=0, column=1, sticky="w", padx=5)
-        ttk.Checkbutton(options, text="Verifiqué que ambos documentos son de la misma persona", variable=self.manual).grid(row=1, column=0, columnspan=3, sticky="w")
+        ttk.Label(options, text="Identidad no verificada: cargue documentos de una sola persona.").grid(row=1, column=0, columnspan=3, sticky="w")
         ttk.Button(options, text="Cargar equivalencias aprobadas", command=self.load_equivalences).grid(row=2, column=0, sticky="w")
         ttk.Button(options, text="Cargar catálogo PEF (opcional)", command=self.load_pef).grid(row=2, column=1, columnspan=2, sticky="w")
         self.generate_button = ttk.Button(options, text="Generar trayectoria", command=self.generate)
@@ -37,7 +36,6 @@ class ReconciliationTab:
         for key, title in (("rows", "Trayectoria"), ("issues", "Discrepancias y revisión"), ("evidence", "Evidencia de origen")):
             self.add_table(key, title)
         self.cutoff.trace_add("write", lambda *_: self.invalidate())
-        self.manual.trace_add("write", lambda *_: self.invalidate())
 
     def add_table(self, key, title):
         frame = ttk.Frame(self.notebook)
@@ -75,7 +73,6 @@ class ReconciliationTab:
         self.status.set("Fuentes u opciones modificadas; genere nuevamente la trayectoria.")
 
     def source_changed(self, *, sinavid=False):
-        self.manual.set(False)
         if sinavid:
             self.cutoff.set("")
         self.invalidate()
@@ -113,7 +110,7 @@ class ReconciliationTab:
         token = self.generation
         self.generate_button.configure(state="disabled")
         self.status.set("Conciliando evidencia de ambas fuentes...")
-        future = self.pool.submit(reconcile_documents, s, r.source_rows, cutoff=cutoff, manual=self.manual.get(),
+        future = self.pool.submit(reconcile_documents, s, r.source_rows, cutoff=cutoff,
                                   equivalences=self.equivalences, pef=self.pef, positions_frame=positions)
         self.frame.after(100, lambda: self.poll(future, token))
 
@@ -127,7 +124,7 @@ class ReconciliationTab:
         try:
             result = future.result()
         except Exception as exc:
-            self.status.set("No se pudo conciliar. Revise la identidad, fechas y fuentes.")
+            self.status.set("No se pudo conciliar. Revise las fechas y fuentes.")
             messagebox.showerror("Conciliación", str(exc))
             return
         self.result = result
